@@ -89,7 +89,24 @@ jobs:
       - name: Configure with pinned Qt and project-locked Boost
         run: |
           set -euo pipefail
+          sdk="$(xcrun --sdk macosx --show-sdk-path)"
+          test -r "$sdk/usr/include/curl/curlver.h"
+          test -r "$sdk/usr/lib/libcurl.tbd"
+          curl_version="$(awk '$2 == "LIBCURL_VERSION" {gsub(/"/, "", $3); print $3; exit}' "$sdk/usr/include/curl/curlver.h")"
+          test -n "$curl_version"
+          # The native Xcode SDK supplies libcurl; expose it to this job's pkg-config.
+          SDK_CURL_PC="$RUNNER_TEMP/sdk-pkgconfig"
+          mkdir -p "$SDK_CURL_PC"
+          cat > "$SDK_CURL_PC/libcurl.pc" <<PC
+          Name: libcurl
+          Description: libcurl from the selected macOS SDK
+          Version: $curl_version
+          Libs: -lcurl
+          PC
+          export PKG_CONFIG_PATH="$SDK_CURL_PC:/opt/local/lib/pkgconfig:/opt/local/share/pkgconfig"
+          /opt/local/bin/pkg-config --modversion libcurl miniupnpc
           cmake -S . -B build \
+            -DCMAKE_OSX_SYSROOT="$sdk" \
             -DBUILD_DOCS=OFF -DBUILD_WERROR=ON -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_ARCHITECTURES=x86_64 \
             -DCMAKE_DISABLE_FIND_PACKAGE_Boost=ON \
