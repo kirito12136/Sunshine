@@ -26,7 +26,10 @@ jobs:
           echo '87b2e87ed7adc4aca947b42eb7ff991614cc0edfccb486237f2bbc75f28aae63  macports-sequoia.pkg' | shasum -a 256 -c -
           sudo installer -pkg macports-sequoia.pkg -target /
           sudo /opt/local/bin/port -N sync
-      - name: Install only binary archives
+      - name: Prepare xz (only source-build exception)
+        shell: bash
+        run: sudo /opt/local/bin/port -N install xz
+      - name: Install remaining dependencies from binary archives
         shell: bash
         run: |
           set -euo pipefail
