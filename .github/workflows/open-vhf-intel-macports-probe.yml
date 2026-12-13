@@ -1,0 +1,35 @@
+---
+name: Open VHF Intel MacPorts probe
+permissions: {}
+
+on:
+  push:
+    branches:
+      - fix/open-vhf-intel-deps-timeout
+    paths:
+      - .github/workflows/open-vhf-intel-macports-probe.yml
+
+jobs:
+  check-binary-dependencies:
+    if: github.repository == 'kirito12136/Sunshine' && github.ref == 'refs/heads/fix/open-vhf-intel-deps-timeout'
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    steps:
+      - name: Install verified MacPorts base
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          sw_vers
+          cd "$RUNNER_TEMP"
+          curl --fail --show-error --silent --location --retry 3 --max-time 180             --output macports-sequoia.pkg             https://github.com/macports/macports-base/releases/download/v2.12.7/MacPorts-2.12.7-15-Sequoia.pkg
+          echo '87b2e87ed7adc4aca947b42eb7ff991614cc0edfccb486237f2bbc75f28aae63  macports-sequoia.pkg' | shasum -a 256 -c -
+          sudo installer -pkg macports-sequoia.pkg -target /
+          sudo /opt/local/bin/port -N sync
+      - name: Install only binary archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo /opt/local/bin/port -N -b install openssl4 icu libopus miniupnpc pkgconfig qt6-qtbase qt6-qtsvg
+          /opt/local/bin/port -q installed
+          /opt/local/bin/port -q contents openssl4 qt6-qtbase qt6-qtsvg | grep -E 'Qt6(Svg)?Config[.]cmake|/libssl[.]|/openssl/ssl[.]h'
