@@ -1,38 +1,147 @@
 ---
-name: Open VHF Intel MacPorts probe
+name: Open VHF Intel pinned Qt validation
 permissions: {}
 
 on:
   push:
-    branches:
-      - fix/open-vhf-intel-deps-timeout
-    paths:
-      - .github/workflows/open-vhf-intel-macports-probe.yml
+    branches: [fix/open-vhf-intel-deps-timeout]
+    paths: [.github/workflows/open-vhf-intel-macports-probe.yml]
 
 jobs:
-  check-binary-dependencies:
+  validate-intel-dmg:
     if: github.repository == 'kirito12136/Sunshine' && github.ref == 'refs/heads/fix/open-vhf-intel-deps-timeout'
     runs-on: macos-15-intel
-    timeout-minutes: 25
+    permissions:
+      contents: read
+    timeout-minutes: 65
+    env:
+      BRANCH: open-vhf
+      BUILD_VERSION: 0.0.5
+      COMMIT: 98e8a9aa16ed1b841499e924220bd2c3e036b68f
+      MACOSX_DEPLOYMENT_TARGET: '15.0'
+      PYTHON_VERSION: '3.14'
     steps:
-      - name: Install verified MacPorts base
-        shell: bash
+      - name: Check out the exact Open VHF source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 98e8a9aa16ed1b841499e924220bd2c3e036b68f
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install native libraries from MacPorts binary archives
+        timeout-minutes: 10
         run: |
           set -euo pipefail
           test "$(uname -m)" = x86_64
+          test "$(git rev-parse HEAD)" = "$COMMIT"
           sw_vers
           cd "$RUNNER_TEMP"
-          curl --fail --show-error --silent --location --retry 3 --max-time 180             --output macports-sequoia.pkg             https://github.com/macports/macports-base/releases/download/v2.12.7/MacPorts-2.12.7-15-Sequoia.pkg
-          echo '87b2e87ed7adc4aca947b42eb7ff991614cc0edfccb486237f2bbc75f28aae63  macports-sequoia.pkg' | shasum -a 256 -c -
-          sudo installer -pkg macports-sequoia.pkg -target /
+          curl --fail --show-error --silent --location --retry 2 --max-time 180 -o macports.pkg https://github.com/macports/macports-base/releases/download/v2.12.7/MacPorts-2.12.7-15-Sequoia.pkg
+          echo '87b2e87ed7adc4aca947b42eb7ff991614cc0edfccb486237f2bbc75f28aae63  macports.pkg' | shasum -a 256 -c -
+          sudo installer -pkg macports.pkg -target /
           sudo /opt/local/bin/port -N sync
-      - name: Prepare xz (only source-build exception)
-        shell: bash
-        run: sudo /opt/local/bin/port -N install xz
-      - name: Install remaining dependencies from binary archives
-        shell: bash
+          sudo /opt/local/bin/port -N -b install openssl4 icu libopus miniupnpc pkgconfig
+          /opt/local/bin/port -q installed
+          test -f /opt/local/libexec/openssl4/include/openssl/ssl.h
+          cmake --version
+          node --version
+
+      - name: Install and verify official Qt 6.11.3 Intel-compatible SDK
+        timeout-minutes: 10
         run: |
           set -euo pipefail
-          sudo /opt/local/bin/port -N -b install openssl4 icu libopus miniupnpc pkgconfig qt6-qtbase qt6-qtsvg
-          /opt/local/bin/port -q installed
-          /opt/local/bin/port -q contents openssl4 qt6-qtbase qt6-qtsvg | grep -E 'Qt6(Svg)?Config[.]cmake|/libssl[.]|/openssl/ssl[.]h'
+          qt_repo=https://download.qt.io/online/qtsdkrepository/mac_x64/desktop/qt6_6113/qt6_6113/qt.qt6.6113.clang_64
+          cd "$RUNNER_TEMP"
+          mkdir -p qt-sdk
+          unpack() {
+            local module="$1" sum="$2"
+            local archive="6.11.3-0-202610220312${module}-MacOS-MacOS_15-Clang-MacOS-MacOS_15-X86_64-ARM64.7z"
+            curl --fail --show-error --silent --location --retry 2 --max-time 180 -o "$archive" "$qt_repo/$archive"
+            printf "%s  %s\n" "$sum" "$archive" | shasum -a 256 -c -
+            if command -v 7z >/dev/null; then
+              7z x -y -oqt-sdk "$archive"
+            elif command -v 7zz >/dev/null; then
+              7zz x -y -oqt-sdk "$archive"
+            else
+              /usr/bin/tar -xf "$archive" -C qt-sdk
+            fi
+          }
+          unpack qtbase fb9e4a68f2d217dcea330208a79b087b3f729cc7118ff2ca40be193cf80c7606
+          unpack qtsvg ba1e3941d01b00413fa424650191324c42e989719a6ed4f41ce43de7e8fb87a7
+          config="$(find "$RUNNER_TEMP/qt-sdk" -name Qt6Config.cmake -type f -print)"
+          test -f "$config"
+          prefix="${config%/lib/cmake/Qt6/Qt6Config.cmake}"
+          test "$prefix" != "$config"
+          test -f "$prefix/lib/cmake/Qt6Svg/Qt6SvgConfig.cmake"
+          test -x "$prefix/bin/macdeployqt"
+          lipo "$prefix/lib/QtCore.framework/QtCore" -verify_arch x86_64
+          echo "QT_PREFIX=$prefix" >> "$GITHUB_ENV"
+
+      - name: Set up Python independently of MacPorts
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.14'
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+      - name: Install locked Python tools
+        run: uv sync --locked --python "$PYTHON_VERSION" --no-python-downloads --no-install-project
+
+      - name: Configure with pinned Qt and project-locked Boost
+        run: |
+          set -euo pipefail
+          cmake -S . -B build \
+            -DBUILD_DOCS=OFF -DBUILD_WERROR=ON -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=x86_64 \
+            -DCMAKE_DISABLE_FIND_PACKAGE_Boost=ON \
+            -DCMAKE_PREFIX_PATH="$QT_PREFIX;/opt/local" \
+            -DPKG_CONFIG_EXECUTABLE=/opt/local/bin/pkg-config \
+            -DICU_ROOT=/opt/local -DOPENSSL_ROOT_DIR=/opt/local/libexec/openssl4 \
+            -DOpus_ROOT_DIR=/opt/local \
+            -DQt6_DIR="$QT_PREFIX/lib/cmake/Qt6" -DQt6Svg_DIR="$QT_PREFIX/lib/cmake/Qt6Svg"
+      - name: Build Intel Sunshine
+        run: cmake --build build --parallel "$(sysctl -n hw.ncpu)"
+
+      - name: Create an ad-hoc signed test DMG
+        run: |
+          set -euo pipefail
+          signing_script="$RUNNER_TEMP/open-vhf-sign-dmg.cmake"
+          cat > "$signing_script" <<'CMAKE'
+          file(GLOB apps "${CPACK_TEMPORARY_DIRECTORY}/Sunshine.app" "${CPACK_TEMPORARY_DIRECTORY}/*/Sunshine.app")
+          list(LENGTH apps app_count)
+          if(NOT app_count EQUAL 1)
+            message(FATAL_ERROR "Expected exactly one staged Sunshine.app")
+          endif()
+          list(GET apps 0 app)
+          file(GLOB_RECURSE libraries "${app}/Contents/Frameworks/*.dylib" "${app}/Contents/PlugIns/*.dylib")
+          file(GLOB frameworks "${app}/Contents/Frameworks/*.framework")
+          execute_process(COMMAND /usr/bin/xattr -cr "${app}" COMMAND_ERROR_IS_FATAL ANY)
+          foreach(item IN LISTS libraries frameworks)
+            execute_process(COMMAND /usr/bin/codesign --force --sign - --timestamp=none "${item}" COMMAND_ERROR_IS_FATAL ANY)
+          endforeach()
+          execute_process(COMMAND /usr/bin/codesign --force --sign - --timestamp=none "${app}" COMMAND_ERROR_IS_FATAL ANY)
+          CMAKE
+          cpack -G DragNDrop --config build/CPackConfig.cmake -D "CPACK_PRE_BUILD_SCRIPTS=$signing_script"
+      - name: Verify test DMG integrity, architecture and startup
+        run: |
+          set -euo pipefail
+          dmg=build/cpack_artifacts/Sunshine.dmg
+          hdiutil verify "$dmg"
+          mount_point="$RUNNER_TEMP/open-vhf-intel-dmg"
+          mkdir -p "$mount_point"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount_point" "$dmg"
+          trap 'hdiutil detach "$mount_point"' EXIT
+          app="$mount_point/Sunshine.app"
+          bin="$app/Contents/MacOS/sunshine"
+          codesign --verify --deep --strict "$app"
+          lipo "$bin" -verify_arch x86_64
+          "$bin" --version 2>&1 | grep -F "Sunshine version: $BUILD_VERSION commit: $COMMIT"
+      - name: Run project tests
+        working-directory: build/tests
+        run: ./test_sunshine --gtest_color=yes --gtest_output=xml:test_results.xml
+      - name: Keep the non-release test DMG
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Open-VHF-Intel-test-DMG
+          path: build/cpack_artifacts/Sunshine.dmg
+          if-no-files-found: error
+          retention-days: 7
