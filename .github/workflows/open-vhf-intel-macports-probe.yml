@@ -122,7 +122,12 @@ jobs:
         continue-on-error: true
         id: project_tests
         working-directory: build/tests
-        run: ./test_sunshine --gtest_color=yes --gtest_output=xml:test_results.xml
+        run: |
+          set -euo pipefail
+          test -r "$QT_PREFIX/lib/QtGui.framework/Versions/A/QtGui"
+          # The build-tree test binary does not contain the DMG framework search path.
+          DYLD_FRAMEWORK_PATH="$QT_PREFIX/lib" ./test_sunshine --gtest_color=yes --gtest_output=xml:test_results.xml
+          test -s test_results.xml
 
       - name: Create an ad-hoc signed test DMG
         run: |
