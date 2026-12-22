@@ -59,6 +59,7 @@
 #include "platform/permissions.h"
 #include "process.h"
 #include "rtsp.h"
+#include "sunshine/update_defaults.h"
 #include "system_tray.h"
 #include "utility.h"
 #include "uuid.h"
@@ -1636,6 +1637,28 @@ namespace confighttp {
   }
 
   /**
+   * @brief List detected audio sink identifiers and display names for the configuration page.
+   * @param response The HTTP response object.
+   * @param request The HTTP request object.
+   *
+   * @api_examples{/api/audio-sinks|:| GET|:| null}
+   */
+  void getAudioSinks(const resp_https_t &response, const req_https_t &request) {
+    if (!authenticate(response, request)) {
+      return;
+    }
+
+    print_req(request);
+    const auto sinks = platf::audio_sinks();
+    nlohmann::json output_tree;
+    output_tree["status"] = sinks.has_value();
+    if (sinks) {
+      output_tree["sinks"] = *sinks;
+    }
+    send_response(response, output_tree);
+  }
+
+  /**
    * @brief Get the configuration settings.
    * @param response The HTTP response object.
    * @param request The HTTP request object.
@@ -1665,6 +1688,13 @@ namespace confighttp {
 #else
     output_tree["open_vhf_supported"] = false;
 #endif
+
+    // Prebuilt Web UI assets can be shared by packages with different update defaults.
+    output_tree["update_defaults"] = {
+      {"source", config::update_defaults::source},
+      {"check_command", config::update_defaults::check_command},
+      {"command", config::update_defaults::command}
+    };
     send_response(response, output_tree);
   }
 
@@ -1724,7 +1754,7 @@ namespace confighttp {
       nlohmann::json output_tree;
       nlohmann::json input_tree = nlohmann::json::parse(ss);
       for (const auto &[k, v] : input_tree.items()) {
-        if (v.is_null() || (v.is_string() && v.get<std::string>().empty())) {
+        if (k == "update_defaults" || v.is_null() || (v.is_string() && v.get<std::string>().empty())) {
           continue;
         }
 
@@ -2656,6 +2686,7 @@ namespace confighttp {
     server.resource[web_ui_route("^/api/clients/unpair$")]["POST"] = unpair;
     server.resource[web_ui_route("^/api/clients/unpair-all$")]["POST"] = unpairAll;
     server.resource[web_ui_route("^/api/clients/update$")]["POST"] = updateClient;
+    server.resource[web_ui_route("^/api/audio-sinks$")]["GET"] = getAudioSinks;
     server.resource[web_ui_route("^/api/config$")]["GET"] = getConfig;
     server.resource[web_ui_route("^/api/config$")]["POST"] = saveConfig;
     server.resource[web_ui_route("^/api/configLocale$")]["GET"] = getLocale;
