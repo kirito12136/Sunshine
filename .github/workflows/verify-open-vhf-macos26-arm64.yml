@@ -1,0 +1,331 @@
+---
+name: Verify Open VHF Apple Silicon on macOS 26 (test only)
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: ['test/open-vhf-macos26-20261222']
+
+env:
+  BRANCH: open-vhf
+  BUILD_VERSION: '0.0.5'
+  COMMIT: a1fbc397d4ebfefdd1bb4dcae9644dde8936b866
+  MACOSX_DEPLOYMENT_TARGET: '15.0'  # Match the minimum version required by the prebuilt macOS dependencies.
+  PYTHON_VERSION: '3.14'
+
+jobs:
+  build_dmg:
+    name: ${{ matrix.name }}
+    if: github.repository == 'kirito12136/Sunshine' && github.ref == 'refs/heads/test/open-vhf-macos26-20261222'
+    permissions:
+      contents: read
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: "macos-26"
+            name: "macOS-arm64"
+            arch: "arm64"
+            build_docs: "ON"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          submodules: recursive
+          ref: a1fbc397d4ebfefdd1bb4dcae9644dde8936b866
+          persist-credentials: false
+
+      - name: Verify exact candidate and runner
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          test "$(uname -m)" = arm64
+          sw_vers
+      - name: Install Homebrew dependencies on Apple Silicon
+        if: matrix.arch == 'arm64'
+        timeout-minutes: 15
+        run: |
+          brew install --force \
+            boost \
+            cmake \
+            doxygen \
+            graphviz \
+            node \
+            pkgconf \
+            icu4c@78 \
+            miniupnpc \
+            openssl@4 \
+            opus \
+            qtbase \
+            qtsvg
+
+      - name: Install native libraries from MacPorts binary archives
+        if: matrix.arch == 'x86_64'
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          sw_vers
+          cd "$RUNNER_TEMP"
+          curl --fail --show-error --silent --location --retry 2 --max-time 180 -o macports.pkg https://github.com/macports/macports-base/releases/download/v2.12.7/MacPorts-2.12.7-15-Sequoia.pkg
+          echo '87b2e87ed7adc4aca947b42eb7ff991614cc0edfccb486237f2bbc75f28aae63  macports.pkg' | shasum -a 256 -c -
+          sudo installer -pkg macports.pkg -target /
+          sudo /opt/local/bin/port -N sync
+          sudo /opt/local/bin/port -N -b install openssl4 icu libopus miniupnpc pkgconfig
+          /opt/local/bin/port -q installed
+          test -f /opt/local/libexec/openssl4/include/openssl/ssl.h
+          cmake --version
+          node --version
+
+      - name: Install and verify official Qt 6.11.3 Intel-compatible SDK
+        if: matrix.arch == 'x86_64'
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          qt_repo=https://download.qt.io/online/qtsdkrepository/mac_x64/desktop/qt6_6113/qt6_6113/qt.qt6.6113.clang_64
+          cd "$RUNNER_TEMP"
+          mkdir -p qt-sdk
+          unpack() {
+            local module="$1" sum="$2"
+            local archive="6.11.3-0-202610220312${module}-MacOS-MacOS_15-Clang-MacOS-MacOS_15-X86_64-ARM64.7z"
+            curl --fail --show-error --silent --location --retry 2 --max-time 180 -o "$archive" "$qt_repo/$archive"
+            printf "%s  %s\n" "$sum" "$archive" | shasum -a 256 -c -
+            if command -v 7z >/dev/null; then
+              7z x -y -oqt-sdk "$archive"
+            elif command -v 7zz >/dev/null; then
+              7zz x -y -oqt-sdk "$archive"
+            else
+              /usr/bin/tar -xf "$archive" -C qt-sdk
+            fi
+          }
+          unpack qtbase fb9e4a68f2d217dcea330208a79b087b3f729cc7118ff2ca40be193cf80c7606
+          unpack qtsvg ba1e3941d01b00413fa424650191324c42e989719a6ed4f41ce43de7e8fb87a7
+          config="$(find "$RUNNER_TEMP/qt-sdk" -name Qt6Config.cmake -type f -print)"
+          test -f "$config"
+          prefix="${config%/lib/cmake/Qt6/Qt6Config.cmake}"
+          test "$prefix" != "$config"
+          test -f "$prefix/lib/cmake/Qt6Svg/Qt6SvgConfig.cmake"
+          test -x "$prefix/bin/macdeployqt"
+          lipo "$prefix/lib/QtCore.framework/QtCore" -verify_arch x86_64
+          echo "QT_PREFIX=$prefix" >> "$GITHUB_ENV"
+
+      - name: Configure macOS screen recording
+        uses: LizardByte/tray/.github/actions/configure-macos-screen-recording@master
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          enable-cache: true
+
+      - name: Sync Python tools
+        run: |
+          uv_sync_args=(
+            --locked
+            --python "${PYTHON_VERSION}"
+            --no-python-downloads
+            --no-install-project
+          )
+          # uv.lock pins external artifacts; the reviewed local lizardbyte-common build hook is required.
+          uv sync "${uv_sync_args[@]}"  # NOSONAR(githubactions:S8541, githubactions:S8544)
+
+      - name: Configure Apple Silicon
+        if: matrix.arch == 'arm64'
+        run: |
+          icu4c_root="$(brew --prefix icu4c@78 2>/dev/null)"
+          export CPPFLAGS="${CPPFLAGS:+${CPPFLAGS} }-I${icu4c_root}/include"
+          export LDFLAGS="${LDFLAGS:+${LDFLAGS} }-L${icu4c_root}/lib"
+          export LIBRARY_PATH="${icu4c_root}/lib${LIBRARY_PATH:+:${LIBRARY_PATH}}"
+
+          mkdir -p build
+          cmake \
+            -B build \
+            -S . \
+            -DBUILD_DOCS="${{ matrix.build_docs }}" \
+            -DBUILD_WERROR=ON \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DICU_ROOT="${icu4c_root}" \
+            -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@4 2>/dev/null)" \
+            -DOpus_ROOT_DIR="$(brew --prefix opus 2>/dev/null)" \
+            -DQt6_DIR="$(brew --prefix qtbase 2>/dev/null)/lib/cmake/Qt6" \
+            -DQt6Svg_DIR="$(brew --prefix qtsvg 2>/dev/null)/lib/cmake/Qt6Svg" \
+            -DSUNSHINE_PUBLISHER_NAME="LizardByte" \
+            -DSUNSHINE_PUBLISHER_WEBSITE="https://app.lizardbyte.dev" \
+            -DSUNSHINE_PUBLISHER_ISSUE_URL="https://app.lizardbyte.dev/support" \
+            -DAPPLE_CODESIGN_IDENTITY=""
+
+      - name: Configure with pinned Qt and project-locked Boost
+        if: matrix.arch == 'x86_64'
+        run: |
+          set -euo pipefail
+          sdk="$(xcrun --sdk macosx --show-sdk-path)"
+          test -r "$sdk/usr/include/curl/curlver.h"
+          test -r "$sdk/usr/lib/libcurl.tbd"
+          curl_version="$(awk '$2 == "LIBCURL_VERSION" {gsub(/"/, "", $3); print $3; exit}' "$sdk/usr/include/curl/curlver.h")"
+          test -n "$curl_version"
+          # The native Xcode SDK supplies libcurl; expose it to this job's pkg-config.
+          SDK_CURL_PC="$RUNNER_TEMP/sdk-pkgconfig"
+          mkdir -p "$SDK_CURL_PC"
+          cat > "$SDK_CURL_PC/libcurl.pc" <<PC
+          Name: libcurl
+          Description: libcurl from the selected macOS SDK
+          Version: $curl_version
+          Libs: -lcurl
+          PC
+          export PKG_CONFIG_PATH="$SDK_CURL_PC:/opt/local/lib/pkgconfig:/opt/local/share/pkgconfig"
+          /opt/local/bin/pkg-config --modversion libcurl miniupnpc
+          cmake -S . -B build \
+            -DCMAKE_OSX_SYSROOT="$sdk" \
+            -DBUILD_DOCS=OFF -DBUILD_WERROR=ON -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=x86_64 \
+            -DCMAKE_DISABLE_FIND_PACKAGE_Boost=ON \
+            -DCMAKE_PREFIX_PATH="$QT_PREFIX;/opt/local" \
+            -DPKG_CONFIG_EXECUTABLE=/opt/local/bin/pkg-config \
+            -DICU_ROOT=/opt/local -DOPENSSL_ROOT_DIR=/opt/local/libexec/openssl4 \
+            -DOpus_ROOT_DIR=/opt/local \
+            -DQt6_DIR="$QT_PREFIX/lib/cmake/Qt6" -DQt6Svg_DIR="$QT_PREFIX/lib/cmake/Qt6Svg" \
+            -DSUNSHINE_PUBLISHER_NAME=kirito12136 \
+            -DAPPLE_CODESIGN_IDENTITY=""
+      - name: Build
+        run: |
+          echo "::add-matcher::.github/matchers/gcc.json"
+          cmake --build build -j "$(sysctl -n hw.ncpu)"
+          echo "::remove-matcher owner=gcc::"
+
+      - name: Package DMG
+        env:
+          MATRIX_NAME: ${{ matrix.name }}
+          SHOULD_SIGN: 'false'
+          FORK_RELEASE: 'true'
+        run: |
+          cpack_args=(-G DragNDrop --config build/CPackConfig.cmake)
+          if [[ "$FORK_RELEASE" == true && "$SHOULD_SIGN" != true ]]; then
+            signing_script="$RUNNER_TEMP/open-vhf-sign-dmg.cmake"
+            cat > "$signing_script" <<'CMAKE'
+          file(GLOB apps "${CPACK_TEMPORARY_DIRECTORY}/Sunshine.app" "${CPACK_TEMPORARY_DIRECTORY}/*/Sunshine.app")
+          list(LENGTH apps app_count)
+          if(NOT app_count EQUAL 1)
+            message(FATAL_ERROR "Expected exactly one Sunshine.app in the disk image staging directory")
+          endif()
+          list(GET apps 0 app)
+          file(GLOB_RECURSE libraries "${app}/Contents/Frameworks/*.dylib" "${app}/Contents/PlugIns/*.dylib")
+          file(GLOB frameworks "${app}/Contents/Frameworks/*.framework")
+          execute_process(COMMAND /usr/bin/xattr -cr "${app}" COMMAND_ERROR_IS_FATAL ANY)
+          foreach(item IN LISTS libraries frameworks)
+            execute_process(
+              COMMAND /usr/bin/codesign --force --sign - --timestamp=none "${item}"
+              COMMAND_ERROR_IS_FATAL ANY)
+          endforeach()
+          execute_process(
+            COMMAND /usr/bin/codesign --force --sign - --timestamp=none "${app}"
+            COMMAND_ERROR_IS_FATAL ANY)
+          execute_process(
+            COMMAND /usr/bin/codesign --verify --deep --strict "${app}"
+            COMMAND_ERROR_IS_FATAL ANY)
+          CMAKE
+            cpack_args+=(-D "CPACK_PRE_BUILD_SCRIPTS=$signing_script")
+          fi
+
+          # Retry once if hdiutil reports that the image device is busy.
+          if ! cpack "${cpack_args[@]}"; then
+            echo "cpack failed, retrying once with verbose..."
+            if ! cpack "${cpack_args[@]}" --verbose; then
+              echo "cpack failed again. Aborting."
+              exit 1
+            fi
+          fi
+
+          mkdir -p artifacts
+          cp "build/cpack_artifacts/Sunshine.dmg" "artifacts/Sunshine-${MATRIX_NAME}.dmg"
+
+      - name: Verify the fork DMG
+        env:
+          MATRIX_ARCH: ${{ matrix.arch }}
+          MATRIX_NAME: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          mount_point="$RUNNER_TEMP/open-vhf-dmg"
+          mkdir -p "$mount_point"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount_point" "artifacts/Sunshine-$MATRIX_NAME.dmg"
+          trap 'hdiutil detach "$mount_point"' EXIT
+          app="$mount_point/Sunshine.app"
+          binary="$app/Contents/MacOS/sunshine"
+          codesign --verify --deep --strict "$app"
+          lipo "$binary" -verify_arch "$MATRIX_ARCH"
+          version_output=$("$binary" --version 2>&1)
+          printf '%s\n' "$version_output"
+          grep -F -- "Sunshine version: $BUILD_VERSION commit: $COMMIT" <<< "$version_output"
+
+      - name: Test
+        id: test
+        working-directory: build/tests
+        run: |
+          set -euo pipefail
+          if [[ "${{ matrix.arch }}" == x86_64 ]]; then
+            export DYLD_FRAMEWORK_PATH="$QT_PREFIX/lib"
+          fi
+          ./test_sunshine --gtest_color=yes --gtest_output=xml:test_results.xml
+          test -s test_results.xml
+
+      - name: Upload system tray screenshots
+        if: >-
+          always() &&
+          (steps.test.outcome == 'success' || steps.test.outcome == 'failure')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: sunshine-screenshots-${{ matrix.name }}
+          path: build/tests/screenshots
+          if-no-files-found: error
+
+      - name: Generate gcov report
+        id: test_report
+        # any except canceled or skipped
+        if: >-
+          always() &&
+          (steps.test.outcome == 'success' || steps.test.outcome == 'failure')
+        working-directory: build
+        run: |
+          uv run --project .. --locked --no-sync gcovr . -r ../src \
+            --exclude-noncode-lines \
+            --exclude-throw-branches \
+            --exclude-unreachable-branches \
+            --xml-pretty \
+            -j "$(sysctl -n hw.ncpu)" \
+            -o coverage.xml
+
+      - name: Upload coverage artifact
+        if: >-
+          always() &&
+          (steps.test_report.outcome == 'success')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: coverage-${{ matrix.name }}
+          path: |
+            build/coverage.xml
+            build/tests/test_results.xml
+          if-no-files-found: error
+
+      - name: Set artifact prefix
+        id: artifact_prefix
+        env:
+          INPUTS_PUBLISH_RELEASE: 'false'
+        run: |
+          if [[ "${INPUTS_PUBLISH_RELEASE}" == "true" ]]; then
+            echo "prefix=unsigned" >> "${GITHUB_OUTPUT}"
+          else
+            echo "prefix=build" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ${{ steps.artifact_prefix.outputs.prefix }}-${{ matrix.name }}
+          path: artifacts/
+          if-no-files-found: error
+
