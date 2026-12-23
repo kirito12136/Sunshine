@@ -1,0 +1,188 @@
+---
+name: Publish verified Open VHF v0.0.5
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: release-open-vhf
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'kirito12136/Sunshine' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      RELEASE_VERSION: '0.0.5'
+      SOURCE_SHA: a1fbc397d4ebfefdd1bb4dcae9644dde8936b866
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify pinned candidate, checks and release eligibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/open-vhf" --jq .object.sha)" = "$SOURCE_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v0.0.4
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50987550849" | jq -e '.head_sha == "9a874266bcad60928c014bb31f1f679a33cf46f9" and .run_attempt == 2 and .status == "completed"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50987550849/jobs?per_page=100" | jq -e '.total_count == 36 and ([.jobs[] | select(.conclusion == "success")] | length) == 35 and ([.jobs[] | select(.conclusion != "success")] | length) == 1 and ([.jobs[] | select(.name == "platforms / macOS DMG / macOS-arm64" and .conclusion == "cancelled" and .runner_id == 0 and (.steps|length) == 0)] | length) == 1'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51006347050" | jq -e '.head_sha == "6ac25eba44723e88f4dc39a08ee116b348d4d1a3" and .run_attempt == 4 and .status == "completed" and .conclusion == "success"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51006347050/jobs?per_page=100" | jq -e '.total_count == 1 and .jobs[0].id == 158583207452 and .jobs[0].conclusion == "success"'
+      - name: Download exact verified artifact archives and hash each ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p downloaded-packages "$RUNNER_TEMP/verified-archives"
+          cat > "$RUNNER_TEMP/artifacts.txt" <<'MANIFEST'
+          17521675383 build-macOS-x86_64 9a39d5c9039a8fb2b67f8d4e52d5d9870fb21806c9ba5e13cbd768642b62297b 36861803
+          17521355239 build-Linux-Flatpak-x86_64 8bab5051ee484a65b00d25ccecd0c04c1421c876bc33cfc5fe81d673de881d47 131914511
+          17520731480 build-RPM-fedora-45-x86_64 8097d68ae8470d60ed06f4e189b1b70c7ca8d1f83f137bcc698c2763db438a9a 11064487
+          17520326591 build-RPM-fedora-46-x86_64 72a1d55238928fe0db6f74a86066d15d75f19b3693f13f1c89ccb19192f5a781 11058681
+          17520257660 build-RPM-opensuse-leap-16-x86_64 bedbc7f07228df1a6f6772c0f86d01703b61fb3e874137d33d6ce30fef4bfe3f 54989914
+          17520236138 build-RPM-opensuse-tumbleweed-aarch64 85cb836a443793c2c3efaec140d2541e43fd63b50bb57ff1d9d55b194ce02a43 52658864
+          17520152643 build-Alpine-x86_64 4477b9cc9b07cf4550018d7517a72ab8eccfec250b8c761754039a4c102a99b8 15014226
+          17520069554 build-RPM-fedora-45-aarch64 6cc46bbb848133172ff58543f794ccd34463226414acf2d93122510218436dfe 10393803
+          17519958175 build-Linux-Flatpak-aarch64 ceabf117099f99d0cbf6f0119316773801961a48567c69b4a2872d5ae4a7a747 127092669
+          17519911992 build-RPM-opensuse-tumbleweed-x86_64 9da83cefdb3b3e8026fd8002eb4699d941e04390ced1e3ea6e057b58415cb59a 54962205
+          17519848748 build-DEB-ubuntu-26-10-amd64 b086ae86a0a0f08f2e4a624c409142938f56b5ef4333f17ddf716d9568a81737 15106327
+          17519696619 build-DEB-ubuntu-24-04-arm64 fbed17171490fbe55c4d3658611e01375a0a1ab33e213f3df435a301afa58177 14595631
+          17519575299 build-FreeBSD-amd64 fa993845c010cec6f25749ce8a728efc523e8aab21b6d2e6bef385b97e80a4e3 9470169
+          17519393045 build-RPM-fedora-44-x86_64 08cf2d613da4ac840a8ac7a49cded2a6378946f69a1ad47690c49699a20196e2 11053290
+          17519122454 build-Linux-AppImage-x86_64 79b92267dc79344f74874a61d280f03131863d60f0dfc7c4499c9bfe2b50af03 47120671
+          17519021209 build-Homebrew-formula 8febcfdce2adf773a4ce8aac077ee648437bc4d92e2b776ae0e7d4c23066cee5 6745
+          17518940456 build-RPM-opensuse-leap-16-aarch64 3c19a210cacb41714c5bfd0ff630f06f927a6619a3ebedc3bb6c8e296bf2e474 52641943
+          17518935601 build-RPM-fedora-43-aarch64 557888c8c46da653a25e500daed483d80d50a2dc9fd10eb66455e63234d9b049 10885612
+          17518884473 build-RPM-fedora-43-x86_64 3bef6ed93cc8f5df44213642b1d0a973467ba2ee6077149d6b41e4057b680d84 11508278
+          17518803248 build-DEB-debian-trixie-amd64 13d260a2295e1b26fad542bb9dc9de56afef147ae1e6f10f055dcb92aecfbf17 15054227
+          17518795826 build-Windows-ARM64 d61a4645cef2f1d92d958aa7e9899d885b490b9e7c6fd874f176b723d2dec4ea 200603837
+          17518755130 build-DEB-ubuntu-22-04-arm64 25ae2c1d4f0f80df68655ab055b2949f547164e7bad4f5ed83496b517d1e4b74 14608971
+          17518533389 build-Alpine-aarch64 75fca52086f5e4ad2d521f77cc23db72a3a22ce9c61e93e62c97408e21cf7f92 15054132
+          17518476908 build-DEB-ubuntu-26-04-amd64 a33011c3e61c387e02ed58f4f9a22b30f34f166e0d0d0cbadce57ca5fca3abe5 15106382
+          17518453278 build-open-vhf-windows-x64 7ecc589abefce54632d6ed49f666c8f12cb46ac31f05977f4955c835993b92ca 90498861
+          17518443371 build-DEB-ubuntu-24-04-amd64 f72cefef49d46b0b2bdd19b6b922a6a234891066fcb654b2b16c00610863ca71 15162828
+          17518349111 build-DEB-debian-trixie-arm64 d03034b0996c0bb83a30aea42492c5f608ff2532ec4f2565802fd1ebcde10aa8 14434026
+          17518236375 build-RPM-fedora-44-aarch64 14d7bd145c1d8edc96883fc61128bb0d88b22840c4f6bad782d2e4a169f6b1d0 10394239
+          17518177826 build-DEB-ubuntu-22-04-amd64 d5baa9915a9fa5de77cedc3dcb19ed6add7511563c5179a8c95b5e5df2a648a3 15180666
+          17518076289 build-RPM-fedora-46-aarch64 e65606c362a721cbd60ea378d770a53566becc27b793a1f55fd1c53689797da5 10394099
+          17517913801 build-Linux-AppImage-aarch64 b1828d5da9b4e673d63544370820bdccb86230ebcb8771aff7fcbf03148a6860 45715013
+          17517799601 build-DEB-ubuntu-26-10-arm64 41ef364175491af096b904165600cde5a6781948fceb7ebb8d6972520ca88d86 14545603
+          17517424952 build-Archlinux 839cd9fdf133c4b035655e54204d48328a364e67aba314ab6557802b1070a986 13084396
+          17517184046 build-DEB-ubuntu-26-04-arm64 9455c53897b84439e566301cd10a9b04d4ce0a5277c94136e4f8d2ca541bd5ee 14544381
+          17665631631 build-macOS-arm64 13ec7b7eee5e1f42d59814d59e8a432981bc51a88e693e20caa40df16a8525f7 38761101
+          MANIFEST
+          while read -r id name hash bytes; do
+            archive="$RUNNER_TEMP/verified-archives/$id.zip"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" | jq -e --arg name "$name" --arg digest "sha256:$hash" --argjson bytes "$bytes" '.name == $name and .digest == $digest and .size_in_bytes == $bytes and .expired == false'
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$archive"
+            test "$(stat -c %s "$archive")" = "$bytes"
+            printf '%s  %s\n' "$hash" "$archive" | sha256sum -c -
+            mkdir -p "downloaded-packages/$name"
+            python3 - "$archive" "downloaded-packages/$name" <<'PY'
+          import pathlib, stat, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              for info in z.infolist():
+                  path = pathlib.PurePosixPath(info.filename)
+                  if path.is_absolute() or ".." in path.parts or "\\" in info.filename or stat.S_ISLNK(info.external_attr >> 16):
+                      raise ValueError("Unsafe artifact path")
+              z.extractall(sys.argv[2])
+          PY
+          done < "$RUNNER_TEMP/artifacts.txt"
+      - name: Verify platform coverage and generate SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir release-assets
+          while IFS= read -r -d '' package; do
+            filename="${package##*/}"
+            if [[ ! "$filename" =~ ^[a-zA-Z0-9._+-]+$ || -e "release-assets/$filename" ]]; then
+              echo "::error::Invalid or duplicate release filename: $filename"
+              exit 1
+            fi
+            cp -- "$package" "release-assets/$filename"
+          done < <(find downloaded-packages -type f -print0)
+
+          cd release-assets
+          shopt -s nullglob
+          require_count() {
+            local expected="$1"
+            local description="$2"
+            shift 2
+            if (( $# != expected )); then
+              echo "::error::Expected $expected $description packages, found $#."
+              exit 1
+            fi
+          }
+
+          package_name="Sunshine-Open-VHF-$RELEASE_VERSION-Windows-x64"
+          require_count 1 "Windows x64 MSI" "$package_name".msi*
+          require_count 1 "Windows x64 ZIP" "$package_name".zip*
+          require_count 1 "Windows ARM64 MSI" Sunshine-Windows-ARM64-*.msi
+          require_count 1 "Windows ARM64 ZIP" Sunshine-Windows-ARM64-*.zip
+          require_count 1 "macOS Apple Silicon" Sunshine-macOS-arm64.dmg*
+          require_count 1 "macOS Intel" Sunshine-macOS-x86_64.dmg*
+          require_count 2 "Linux AppImage" *.AppImage
+          require_count 10 "Debian and Ubuntu" *.deb
+          require_count 8 "Fedora" *.fc*.rpm
+          require_count 4 "openSUSE" *.suse.*.rpm
+          require_count 1 "Arch Linux" *.pkg.tar.zst
+          require_count 2 "Alpine" *.apk
+          require_count 4 "Flatpak" *.flatpak
+          require_count 1 "FreeBSD" Sunshine-FreeBSD-*.pkg
+          test -s sunshine.rb
+          test -s flathub.tar.gz
+          test -s sunshine.pkg.tar.gz
+
+          for package in *; do test -s "$package"; done
+          LC_ALL=C sha256sum -- * > ../SHA256SUMS.txt
+          mv ../SHA256SUMS.txt .
+          {
+            echo '### Verified release packages'
+            echo
+            printf -- '- %s\n' *
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Create and verify draft release, then publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="v$RELEASE_VERSION"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/open-vhf" --jq .object.sha)" = "$SOURCE_SHA"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release already exists; inspect instead of overwriting."
+            exit 1
+          fi
+          if tag_sha=$(git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$tag"); then
+            test "$(printf '%s' "$tag_sha" | cut -f1)" = "$SOURCE_SHA"
+          else
+            status=$?
+            test "$status" = 2
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$SOURCE_SHA" >/dev/null
+          fi
+          cat > release-notes.md <<'NOTES'
+          Builds from the verified Sunshine Open VHF fork candidate a1fbc39.
+
+          - Windows x64 and ARM64: MSI installers and portable ZIP archives.
+          - macOS Apple Silicon and Intel: DMG disk images, ad hoc signatures (not Apple-notarized).
+          - Linux: AppImage, Flatpak, Debian/Ubuntu, Fedora/openSUSE, Arch Linux and Alpine.
+          - FreeBSD: amd64 PKG.
+          - SHA256SUMS.txt: checksums for all release downloads.
+          - Build verification: [35 platform jobs](https://github.com/kirito12136/Sunshine/actions/runs/50987550849) plus [Apple Silicon macOS 26](https://github.com/kirito12136/Sunshine/actions/runs/51006347050/attempts/4). Known non-fatal warnings and platform-specific skipped tests remain; physical controller streaming and macOS 15 ARM64 runtime were not verified.
+
+          Open VHF requires the compatible separately installed [libvirtualgamepad VHF driver](https://github.com/Nonary/libvirtualgamepad) on Windows. Other platforms use their native input backends.
+          NOTES
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$RELEASE_VERSION" --notes-file release-notes.md release-assets/*
+          release_id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$tag\" and .draft) | .id")
+          test -n "$release_id"
+          gh api "repos/$GITHUB_REPOSITORY/releases/$release_id/assets?per_page=100" > uploaded.json
+          python3 - <<'PY'
+          import hashlib, json, pathlib
+          expected = {}
+          for p in pathlib.Path("release-assets").iterdir():
+              with p.open("rb") as f:
+                  expected[p.name] = (p.stat().st_size, "sha256:" + hashlib.file_digest(f, "sha256").hexdigest())
+          assets = json.load(open("uploaded.json", encoding="utf-8"))
+          actual = {a["name"]: (a["size"], a["digest"]) for a in assets if a["state"] == "uploaded"}
+          assert len(assets) == len(actual) == len(expected) and actual == expected, "Release asset list/digest validation failed"
+          print("Verified", len(expected), "uploaded release assets and digests")
+          PY
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" | jq -e --arg tag "$tag" '.tag_name == $tag and .draft == false and .prerelease == false'

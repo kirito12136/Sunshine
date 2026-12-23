@@ -27,7 +27,7 @@ jobs:
     name: macOS DMG
     permissions:
       contents: read
-    uses: ./.github/workflows/ci-macos.yml
+    uses: ./.github/workflows/release-open-vhf-macos.yml
     with:
       release_commit: ${{ inputs.source_sha }}
       release_source_ref: ${{ inputs.source_sha }}
