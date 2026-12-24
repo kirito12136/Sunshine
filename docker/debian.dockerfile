@@ -35,6 +35,8 @@ fi
   --step=deps \
   "${dependency_options[@]}" \
   --sudo-off
+# Explicit tools needed for the isolated X11 test display.
+apt-get install -y --no-install-recommends xauth x11-utils
 apt-get clean
 rm -rf /var/lib/apt/lists/*
 _DEPS
@@ -93,12 +95,21 @@ _BUILD
 
 # run tests
 WORKDIR /build/sunshine/build/tests
+ARG X11_TEST_REPEAT=0
 RUN <<_TEST
 #!/bin/bash
-set -e
-export DISPLAY=:1
-Xvfb "${DISPLAY}" -screen 0 1024x768x24 &
-./test_sunshine --gtest_color=yes
+set -euo pipefail
+# xvfb-run waits for server readiness; -noreset prevents resets between
+# successive XOpenDisplay calls when the last X11 client disconnects.
+xvfb-run --auto-servernum --server-args="-screen 0 1024x768x24 -noreset -nolisten tcp" \
+  bash -euo pipefail -c '
+    xdpyinfo >/dev/null
+    if (( X11_TEST_REPEAT > 0 )); then
+      ./test_sunshine --gtest_color=no --gtest_filter="X11GrabTest.DisplaySucceedsForFirstMonitor" --gtest_repeat="$X11_TEST_REPEAT" | tee /tmp/x11-repeat.log
+      test "$(grep -c "\\[       OK \\] X11GrabTest.DisplaySucceedsForFirstMonitor" /tmp/x11-repeat.log)" -eq "$X11_TEST_REPEAT"
+    fi
+    ./test_sunshine --gtest_color=yes
+  '
 _TEST
 
 FROM sunshine-base AS sunshine

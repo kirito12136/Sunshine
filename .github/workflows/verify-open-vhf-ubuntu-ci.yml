@@ -1,0 +1,61 @@
+---
+name: Verify Open VHF Ubuntu CI (test only)
+on:
+  push:
+    branches:
+      - 'test/open-vhf-ubuntu-ci-20261224'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: verify-open-vhf-ubuntu-ci-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  docker:
+    if: github.repository == 'kirito12136/Sunshine' && github.ref == 'refs/heads/test/open-vhf-ubuntu-ci-20261224'
+    name: Docker Ubuntu 26.04 x86_64
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: LizardByte/actions/actions/more_space@81873587bacc6842098865a35bbb32f2f21cee3b
+        with:
+          clean-all: true
+          safe-packages: docker
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - name: Repeat failing X11 test and build/test the Ubuntu package
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          docker buildx bake ubuntu-26-04 \
+            --set ubuntu-26-04.platform=linux/amd64 \
+            --set "ubuntu-26-04.args.BRANCH=${GITHUB_REF_NAME}" \
+            --set "ubuntu-26-04.args.COMMIT=$SOURCE_SHA" \
+            --set ubuntu-26-04.args.BUILD_VERSION=2026.1224.125700 \
+            --set ubuntu-26-04.args.X11_TEST_REPEAT=20 \
+            --set ubuntu-26-04.output=type=local,dest=./deb-out
+          shopt -s nullglob
+          packages=(deb-out/artifacts/*.deb)
+          test "${#packages[@]}" -eq 1
+          test "$(dpkg-deb --field "${packages[0]}" Architecture)" = amd64
+          sha256sum "${packages[0]}"
+  homebrew:
+    if: github.repository == 'kirito12136/Sunshine' && github.ref == 'refs/heads/test/open-vhf-ubuntu-ci-20261224'
+    name: Homebrew Ubuntu 24.04
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci-homebrew.yml
+    with:
+      ubuntu_only: true
+      git_username: 'github-actions[bot]'
+      publish_release: 'false'
+      release_commit: ${{ github.sha }}
+      release_tag: ${{ github.ref_name }}
+      release_version: '2026.1224.125700'
+    secrets:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GIT_EMAIL: '41898282+github-actions[bot]@users.noreply.github.com'
