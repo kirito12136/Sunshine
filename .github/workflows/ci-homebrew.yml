@@ -5,6 +5,11 @@ permissions: {}
 on:
   workflow_call:
     inputs:
+      ubuntu_only:
+        description: 'Run only the Ubuntu 24.04 validation job'
+        type: boolean
+        required: false
+        default: false
       git_username:
         required: true
         type: string
@@ -35,18 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # https://docs.github.com/en/actions/using-github-hosted-runners/about-github-hosted-runners/about-github-hosted-runners#standard-github-hosted-runners-for-public-repositories
-          # while GitHub has larger macOS runners, they are not available for our repos :(
-          - os_name: "macos"
-            os_version: "15"
-          - os_name: "macos"
-            os_version: "26"
-          - os_name: "ubuntu"
-            os_version: "24.04"
-          - os_name: "ubuntu"
-            os_version: "latest"
-            release: true  # this job will only configure the formula for release, no validation
+        include: ${{ fromJSON(inputs.ubuntu_only && '[{"os_name":"ubuntu","os_version":"24.04"}]' || '[{"os_name":"macos","os_version":"15"},{"os_name":"macos","os_version":"26"},{"os_name":"ubuntu","os_version":"24.04"},{"os_name":"ubuntu","os_version":"latest","release":true}]') }}
     steps:
       - name: More space
         if: runner.os == 'Linux' && matrix.release != true
@@ -164,6 +158,14 @@ jobs:
           mkdir -p homebrew
           cp -f ./build/sunshine.rb ./homebrew/sunshine.rb
 
+          # Forks disable test binaries by default. Only the temporary Linux CI
+          # formula opts in; published formulae and macOS are unchanged.
+          if [[ "${RUNNER_OS}" == "Linux" && "${MATRIX_RELEASE}" != "true" && "${GITHUB_REPOSITORY}" == "kirito12136/Sunshine" ]]; then
+            grep -q '^  IS_UPSTREAM_REPO = ENV.fetch' ./homebrew/sunshine.rb
+            sed -i 's/^  IS_UPSTREAM_REPO = ENV.fetch.*$/  IS_UPSTREAM_REPO = true/' ./homebrew/sunshine.rb
+            grep -qx '  IS_UPSTREAM_REPO = true' ./homebrew/sunshine.rb
+          fi
+
           # testing
           cat ./homebrew/sunshine.rb
 
@@ -172,12 +174,22 @@ jobs:
         run: |
           sudo apt-get update -y
           sudo apt-get install -y \
-            xvfb
+            xvfb x11-utils
 
           export DISPLAY=:1
-          Xvfb ${DISPLAY} -screen 0 1024x768x24 &
-
-          echo "DISPLAY=${DISPLAY}" >> "${GITHUB_ENV}"
+          Xvfb "${DISPLAY}" -screen 0 1024x768x24 -noreset -nolisten tcp >"${RUNNER_TEMP}/sunshine-xvfb.log" 2>&1 &
+          xvfb_pid=$!
+          for attempt in {1..100}; do
+            if xdpyinfo -display "${DISPLAY}" >/dev/null 2>&1; then
+              echo "DISPLAY=${DISPLAY}" >> "${GITHUB_ENV}"
+              exit 0
+            fi
+            if ! kill -0 "${xvfb_pid}" 2>/dev/null; then break; fi
+            sleep 0.1
+          done
+          cat "${RUNNER_TEMP}/sunshine-xvfb.log"
+          echo "::error::Xvfb did not become ready"
+          exit 1
 
       - run: echo "::add-matcher::.github/matchers/gcc-strip3.json"
       - name: Validate Homebrew Formula
@@ -187,8 +199,8 @@ jobs:
         with:
           actionlint_config: "---\n# empty config"
           formula_file: ${{ github.workspace }}/homebrew/sunshine.rb
-          git_email: ${{ secrets.GIT_EMAIL }}
-          git_username: ${{ inputs.git_username }}
+          git_email: ${{ secrets.GIT_EMAIL || (runner.os == 'Linux' && '41898282+github-actions[bot]@users.noreply.github.com') || '' }}
+          git_username: ${{ inputs.git_username || (runner.os == 'Linux' && 'github-actions[bot]') || '' }}
           publish: false
           token: ${{ secrets.GH_TOKEN }}
           validate: true

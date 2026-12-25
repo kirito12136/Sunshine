@@ -1,0 +1,95 @@
+---
+name: Verify Open VHF Ubuntu CI (test only)
+on:
+  push:
+    branches:
+      - 'test/open-vhf-ubuntu-sync-20261225'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: verify-open-vhf-ubuntu-ci-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  docker:
+    if: github.repository == 'kirito12136/Sunshine' && github.ref == 'refs/heads/test/open-vhf-ubuntu-sync-20261225'
+    name: Docker Ubuntu 26.04 x86_64
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: LizardByte/actions/actions/more_space@81873587bacc6842098865a35bbb32f2f21cee3b
+        with:
+          clean-all: true
+          safe-packages: docker
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - name: Repeat failing X11 test and build/test the Ubuntu package
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          cp docker/debian.dockerfile docker/verify-ubuntu-ci.dockerfile
+          cat >> docker/verify-ubuntu-ci.dockerfile <<'DOCKER'
+          FROM sunshine-build AS ubuntu-validation
+          RUN <<'VERIFY'
+          #!/bin/bash
+          set -euo pipefail
+          cd /build/sunshine/build/tests
+          test -s test_results.xml
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          root = ET.parse("test_results.xml").getroot()
+          cases = [c for c in root.iter("testcase") if c.get("classname") == "X11GrabTest" and c.get("name") == "DisplaySucceedsForFirstMonitor"]
+          assert len(cases) == 1, "Expected exactly one X11 case in full CTest XML"
+          c = cases[0]
+          assert c.get("status") == "run" and c.get("result") == "completed" and c.find("skipped") is None and c.find("failure") is None, ET.tostring(c)
+          print("X11 CTest XML: actual pass; full-suite tests=", root.get("tests"), "failures=", root.get("failures"), "disabled=", root.get("disabled"), "errors=", root.get("errors"))
+          PY
+          xvfb-run -a ./test_sunshine --gtest_color=no --gtest_filter=X11GrabTest.DisplaySucceedsForFirstMonitor --gtest_repeat=20 | tee /tmp/x11-repeat.log
+          test "$(grep -c '\[       OK \] X11GrabTest.DisplaySucceedsForFirstMonitor' /tmp/x11-repeat.log)" -eq 20
+          mkdir -p /verification
+          cp test_results.xml /verification/
+          cp /tmp/x11-repeat.log /verification/
+          VERIFY
+          FROM sunshine AS ubuntu-verification-result
+          COPY --from=ubuntu-validation /verification/ /artifacts/verification/
+          DOCKER
+          docker buildx bake ubuntu-26-04 \
+            --set ubuntu-26-04.platform=linux/amd64 \
+            --set ubuntu-26-04.dockerfile=docker/verify-ubuntu-ci.dockerfile \
+            --set ubuntu-26-04.target=ubuntu-verification-result \
+            --set "ubuntu-26-04.args.BRANCH=${GITHUB_REF_NAME}" \
+            --set "ubuntu-26-04.args.COMMIT=$SOURCE_SHA" \
+            --set ubuntu-26-04.args.BUILD_VERSION=2026.1225.092000 \
+            --set ubuntu-26-04.output=type=local,dest=./deb-out
+          shopt -s nullglob
+          packages=(deb-out/artifacts/*.deb)
+          test "${#packages[@]}" -eq 1
+          test "$(dpkg-deb --field "${packages[0]}" Architecture)" = amd64
+          sha256sum "${packages[0]}"
+          test -s deb-out/artifacts/verification/test_results.xml
+          test -s deb-out/artifacts/verification/x11-repeat.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ubuntu-26.04-ctest-x11
+          path: deb-out/artifacts/verification/
+          if-no-files-found: error
+  homebrew:
+    if: github.repository == 'kirito12136/Sunshine' && github.ref == 'refs/heads/test/open-vhf-ubuntu-sync-20261225'
+    name: Homebrew Ubuntu 24.04
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci-homebrew.yml
+    with:
+      ubuntu_only: true
+      git_username: 'github-actions[bot]'
+      publish_release: 'false'
+      release_commit: ${{ github.sha }}
+      release_tag: ${{ github.ref_name }}
+      release_version: '2026.1225.092000'
+    secrets:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GIT_EMAIL: '41898282+github-actions[bot]@users.noreply.github.com'
