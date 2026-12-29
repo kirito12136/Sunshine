@@ -35,7 +35,7 @@
 
   <releases>
     <release version="@PROJECT_VERSION@" date="@PROJECT_YEAR@-@PROJECT_MONTH@-@PROJECT_DAY@">
-      <url>https://github.com/SunshineStream/Sunshine/releases/tag/v@PROJECT_VERSION@</url>
+      <url>https://github.com/kirito12136/Sunshine/releases/tag/v@PROJECT_VERSION@</url>
       <description>
         <p>See the changelog on GitHub</p>
       </description>
