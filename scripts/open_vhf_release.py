@@ -134,6 +134,27 @@ def check_source(path, version, sha):
         require(sha in data and version in data and REPO in data, f"Wrong source metadata: {path.name}")
 
 
+def check_unix_package(path, version):
+    """Read one metadata member with GNU tar without installing or extracting to disk."""
+    if path.suffix == ".pkg":
+        raw = subprocess.check_output(["tar", "--zstd", "-xOf", path, "+COMPACT_MANIFEST"], timeout=60)
+        metadata = json.loads(raw)
+        require((metadata["name"], metadata["version"], metadata["abi"]) ==
+                ("Sunshine", version, "FreeBSD:15:amd64"), "Incorrect FreeBSD metadata")
+        return
+    if path.suffix == ".apk":
+        flags = ["--gzip", "--ignore-zeros", "--warning=no-unknown-keyword"]
+        arch = "aarch64" if "aarch64" in path.name else "x86_64"
+        revision = "-r0"
+    else:
+        flags = ["--zstd"]
+        arch = "x86_64"
+        revision = "-1"
+    data = subprocess.check_output(["tar", *flags, "-xOf", path, ".PKGINFO"], text=True, timeout=60)
+    for key, value in (("pkgname", "sunshine"), ("arch", arch), ("pkgver", version + revision)):
+        require(re.findall(r"^" + key + r" = (.+)$", data, re.M) == [value], f"Incorrect {key} in {path.name}")
+
+
 def check_file(path, version, sha):
     """Parse formats only in the read-only job. Never install or run packages here."""
     with path.open("rb") as stream:
@@ -147,6 +168,8 @@ def check_file(path, version, sha):
         elif path.suffix == ".dmg":
             stream.seek(-512, 2)
             require(stream.read(4) == b"koly", "Bad DMG trailer")
+        elif path.suffix in (".apk", ".zst", ".pkg"):
+            check_unix_package(path, version)
         elif path.suffix == ".deb":
             fields = [subprocess.check_output(["dpkg-deb", "-f", path, key], text=True).strip()
                       for key in ("Package", "Version", "Architecture")]
@@ -155,7 +178,7 @@ def check_file(path, version, sha):
             check_source(path, version, sha)
         else:
             magic = {".msi": b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", ".7z": b"7z\xbc\xaf\x27\x1c",
-                     ".rpm": b"\xed\xab\xee\xdb", ".zst": b"\x28\xb5\x2f\xfd", ".pkg": b"\x28\xb5\x2f\xfd"}
+                     ".rpm": b"\xed\xab\xee\xdb"}
             if path.suffix in magic:
                 require(header.startswith(magic[path.suffix]), f"Bad header: {path.name}")
             elif path.suffix == ".flatpak":
@@ -163,8 +186,6 @@ def check_file(path, version, sha):
                 kind = "runtime/dev.lizardbyte.app.Sunshine.Debug" if "_debug_" in path.name else "app/dev.lizardbyte.app.Sunshine"
                 require(header.startswith(b"flatpak\0") and f"{kind}/{arch}/".encode() in header + stream.read(128),
                         "Wrong Flatpak identity")
-            elif path.suffix == ".apk":
-                require(header.startswith((b"\x1f\x8b", b"ADB")), "Bad APK header")
             else:
                 raise ValueError("Unknown package format")
 

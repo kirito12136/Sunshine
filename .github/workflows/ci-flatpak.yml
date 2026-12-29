@@ -264,6 +264,18 @@ jobs:
             ../artifacts/sunshine_debug_${MATRIX_ARCH}.flatpak ${APP_ID}.Debug"
           echo "::remove-matcher owner=gcc-strip3::"
 
+      - name: Verify the source and version of the staged Flatpak
+        if: inputs.release_source_ref != ''
+        working-directory: build
+        env:
+          SOURCE_SHA: ${{ inputs.release_commit }}
+          VERSION: ${{ inputs.release_version }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          grep -aFq "$SOURCE_SHA" build-sunshine/files/bin/sunshine
+          grep -Fq "version=\"$VERSION\"" "$APP_ID.metainfo.xml"
+
       - name: Lint Flatpak
         working-directory: build
         run: |

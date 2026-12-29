@@ -76,6 +76,17 @@ class Policy(unittest.TestCase):
             else:
                 policy.check_file(self.image, VERSION, COMMIT)
 
+    def test_wrong_unix_package_version(self):
+        path = next(self.root.glob("*/sunshine*.apk"))
+        with patch.object(policy.subprocess, "check_output", return_value="pkgname = sunshine\narch = aarch64\npkgver = 0.0.4-r0\n"):
+            self.assertRaises(ValueError, policy.check_file, path, VERSION, COMMIT)
+
+    def test_wrong_freebsd_abi(self):
+        path = next(self.root.glob("*/*.pkg"))
+        data = policy.json.dumps(dict(name="Sunshine", version=VERSION, abi="FreeBSD:15:arm64"))
+        with patch.object(policy.subprocess, "check_output", return_value=data):
+            self.assertRaises(ValueError, policy.check_file, path, VERSION, COMMIT)
+
     def test_wrong_flatpak_type(self):
         path = next(self.root.glob("*/sunshine_debug_x86_64.flatpak"))
         path.write_bytes(b"flatpak\0app/dev.lizardbyte.app.Sunshine/x86_64/master")
@@ -153,6 +164,26 @@ class Policy(unittest.TestCase):
             self.assertRaises(ValueError, policy.publish, self.dest, VERSION, COMMIT)
             self.assertEqual(upload.call_count, 1)
             self.assertEqual([c.args[0] for c in api.call_args_list], ["releases", "releases/7", "releases/7/assets?per_page=100"])
+
+    def test_publish_rechecks_tag_assets_and_latest(self):
+        self.dest.mkdir()
+        asset = self.dest / policy.SUMS
+        asset.write_text("manifest")
+        draft = dict(id=7, tag_name="v" + VERSION, target_commitish=COMMIT, draft=True, prerelease=False)
+        public = draft | {"draft": False}
+        items = [dict(name=asset.name, size=asset.stat().st_size, state="uploaded", digest="sha256:" + policy.digest(asset))]
+        previous = dict(id=2, tag_name="v0.0.5")
+        target = {"object": {"sha": COMMIT}}
+        replies = [previous, target, [], draft, draft, items, previous, target, [], {}, target, public,
+                   public, items, public, target]
+        with (patch.dict(os.environ, GITHUB_REF="refs/heads/master", VERIFY_ONLY="false", PREVIOUS_ID="2"),
+              patch.object(policy, "api", side_effect=replies) as api, patch.object(policy, "upload") as upload,
+              patch.object(policy, "record") as record):
+            policy.publish(self.dest, VERSION, COMMIT)
+            upload.assert_called_once_with(7, asset)
+            self.assertEqual(api.call_count, len(replies))
+            self.assertEqual(api.call_args_list[11].args[:3], ("releases/7", "--method", "PATCH"))
+            record.assert_called_once()
 
     def test_branch_moves_before_write(self):
         with (patch.dict(os.environ, GITHUB_REF="refs/heads/master", VERIFY_ONLY="false", PREVIOUS_ID="2"),

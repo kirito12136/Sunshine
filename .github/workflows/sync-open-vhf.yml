@@ -23,6 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
+      state: ${{ steps.merge.outputs.state }}
       current: ${{ steps.merge.outputs.current }}
       upstream: ${{ steps.merge.outputs.upstream }}
       tree: ${{ steps.merge.outputs.tree }}
@@ -42,7 +43,11 @@ jobs:
           upstream=$(git rev-parse FETCH_HEAD)
           if git merge-base --is-ancestor "$upstream" "$current"; then
             echo "Open VHF already includes upstream $upstream." >> "$GITHUB_STEP_SUMMARY"
+            echo "state=no_changes" >> "$GITHUB_OUTPUT"
             exit 0
+          else
+            status=$?
+            if [[ "$status" != 1 ]]; then exit "$status"; fi
           fi
           if ! merged=$(git merge-tree --write-tree "$current" "$upstream"); then
             echo "$merged"
@@ -56,6 +61,8 @@ jobs:
             exit 1
           fi
           tree=${merged%%$'\n'*}
+          [[ "$tree" =~ ^[0-9a-f]{40}$ ]]
+          echo 'state=selected' >> "$GITHUB_OUTPUT"
           printf 'current=%s\nupstream=%s\ntree=%s\n' "$current" "$upstream" "$tree" >> "$GITHUB_OUTPUT"
 
   build:
@@ -176,3 +183,26 @@ jobs:
             -m 'Merge upstream master into open-vhf')
           git push origin "$commit:$target_ref"
           echo "Pushed verified Open VHF merge $commit." >> "$GITHUB_STEP_SUMMARY"
+
+  result:
+    if: always()
+    needs: [plan, build, publish]
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Distinguish a clean no-op from an incomplete sync
+        env:
+          STATE: ${{ needs.plan.outputs.state }}
+          PLAN: ${{ needs.plan.result }}
+          BUILD: ${{ needs.build.result }}
+          PUBLISH: ${{ needs.publish.result }}
+        run: |
+          set -eu
+          echo "Sync=$STATE plan=$PLAN build=$BUILD publish=$PUBLISH" >> "$GITHUB_STEP_SUMMARY"
+          test "$PLAN" = success
+          case "$STATE" in
+            no_changes) test "$BUILD:$PUBLISH" = skipped:skipped ;;
+            selected) test "$BUILD:$PUBLISH" = success:success ;;
+            *) exit 1 ;;
+          esac
