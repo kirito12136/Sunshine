@@ -1,0 +1,233 @@
+name: Verify Open VHF candidate
+run-name: Validate Open VHF 01aceed1 • Windows x64 + ARM64 and full matrix
+on:
+  push:
+    branches: ['fix/open-vhf-release-integrity']
+    paths: ['.github/workflows/verify-open-vhf-candidate.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  plan:
+    if: github.repository == 'kirito12136/Sunshine' && github.ref == 'refs/heads/fix/open-vhf-release-integrity'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      state: selected
+      source_sha: '01aceed1c47448c61a81c0a12c7589903d7602fa'
+      version: '0.0.6'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 01aceed1c47448c61a81c0a12c7589903d7602fa
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify the source candidate and its audited base
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '01aceed1c47448c61a81c0a12c7589903d7602fa'
+          test "$(git rev-parse 'HEAD^{tree}')" = '0bc7bd09eb89a1cfaf3637011cc3bb4707274be6'
+          git merge-base --is-ancestor '768484b26c94a4f0a3a1706997b260995c8a8849' HEAD
+          git merge-base --is-ancestor HEAD 'origin/fix/open-vhf-device-recovery'
+          echo "Candidate $(git rev-parse HEAD), workflow $GITHUB_SHA, validation only" >> "$GITHUB_STEP_SUMMARY"
+
+  homebrew:
+    needs: plan
+    if: needs.plan.outputs.state == 'selected'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/verify-open-vhf-homebrew.yml
+    with:
+      ubuntu_only: true
+      git_username: 'github-actions[bot]'
+      publish_release: ${{ 'false' }}
+      release_commit: ${{ needs.plan.outputs.source_sha }}
+      release_tag: fix/open-vhf-device-recovery
+      release_version: ${{ needs.plan.outputs.version }}
+    secrets:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GIT_EMAIL: '41898282+github-actions[bot]@users.noreply.github.com'
+
+  web:
+    needs: plan
+    if: needs.plan.outputs.state == 'selected'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.source_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test -- --maxWorkers=2
+
+  build:
+    name: Windows x64
+    needs: plan
+    if: needs.plan.outputs.source_sha != ''
+    env:
+      RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+      SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.source_sha }}
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify the release source and version
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git merge-base --is-ancestor "$SOURCE_SHA" origin/fix/open-vhf-device-recovery
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '8.0.x'
+      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2.33.0
+        with:
+          msystem: UCRT64
+          path-type: inherit
+          update: true
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-boost
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-cppwinrt
+            mingw-w64-ucrt-x86_64-curl-winssl
+            mingw-w64-ucrt-x86_64-harfbuzz
+            mingw-w64-ucrt-x86_64-libatomic
+            mingw-w64-ucrt-x86_64-libtiff
+            mingw-w64-ucrt-x86_64-MinHook
+            mingw-w64-ucrt-x86_64-miniupnpc
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-nlohmann-json
+            mingw-w64-ucrt-x86_64-nsis
+            mingw-w64-ucrt-x86_64-onevpl
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-opus
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-qt6-static
+            mingw-w64-ucrt-x86_64-toolchain
+      - name: Build, test, and package Windows x64
+        shell: msys2 {0}
+        env:
+          BRANCH: open-vhf
+          BUILD_VERSION: ${{ needs.plan.outputs.version }}
+          COMMIT: ${{ needs.plan.outputs.source_sha }}
+          TAG: v${{ needs.plan.outputs.version }}
+          DOTNET_ROLL_FORWARD: Major
+        run: |
+          set -euo pipefail
+          cmake -S . -B cmake-build-open-vhf -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_DOCS=OFF -DBUILD_TESTS=ON \
+            -DCUDA_FAIL_ON_MISSING=OFF -DSUNSHINE_ENABLE_WIX=ON \
+            -DSUNSHINE_PUBLISHER_NAME=kirito12136 \
+            -DSUNSHINE_PUBLISHER_WEBSITE=https://github.com/kirito12136/Sunshine \
+            -DSUNSHINE_PUBLISHER_ISSUE_URL=https://github.com/kirito12136/Sunshine/issues \
+            -DSUNSHINE_OPEN_VHF_SDK="$(cygpath -m "$PWD/third-party/libvirtualgamepad")"
+          cmake --build cmake-build-open-vhf --parallel 4
+
+          cmake-build-open-vhf/tests/test_sunshine.exe \
+            --gtest_filter='*GamepadRuntime*:*VigembusFallback*:*OpenVhf*' \
+            --gtest_output=xml:open-vhf-tests.xml --gtest_color=no --gtest_brief=0 2>&1 | tee open-vhf-tests.log
+      - name: Require every production adapter case
+        shell: pwsh
+        run: python scripts/verify_open_vhf_tests.py open-vhf-tests.xml
+
+      - name: Package Windows x64
+        shell: msys2 {0}
+        env:
+          DOTNET_ROLL_FORWARD: Major
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          package_name="Sunshine-Open-VHF-$RELEASE_VERSION-Windows-x64"
+          (
+            cd cmake-build-open-vhf
+            cpack -G WIX
+            cpack -G ZIP
+            mv cpack_artifacts/Sunshine.msi "../release-assets/$package_name.msi"
+            mv cpack_artifacts/Sunshine.zip "../release-assets/$package_name.zip"
+          )
+      - name: Verify Windows x64 packages
+        shell: pwsh
+        run: |
+          ./scripts/verify-open-vhf-windows.ps1 -Directory release-assets -Architecture x64 -Version $env:RELEASE_VERSION -Commit $env:SOURCE_SHA
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-open-vhf-windows-x64
+          path: release-assets/
+          if-no-files-found: error
+          compression-level: 0
+
+  platforms:
+    needs: plan
+    if: needs.plan.outputs.source_sha != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-open-vhf-platforms.yml
+    with:
+      source_sha: ${{ needs.plan.outputs.source_sha }}
+      version: ${{ needs.plan.outputs.version }}
+
+  verify:
+    needs: [plan, build, platforms, web]
+    if: needs.plan.outputs.state == 'selected'
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      manifest: ${{ steps.check.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts
+          path: policy
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: build-*
+          path: downloaded-packages
+          digest-mismatch: error
+      - name: Test and validate release policy
+        id: check
+        env:
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+          SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
+        run: |
+          python3 -m unittest discover -s policy/scripts -p test_open_vhf_release.py -v
+          python3 policy/scripts/open_vhf_release.py verify
+
+  result:
+    needs: [plan, homebrew, web, build, platforms, verify]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      - name: Require all checks and the complete manifest
+        env:
+          RESULTS: ${{ join(needs.*.result, ',') }}
+          MANIFEST: ${{ needs.verify.outputs.manifest }}
+        run: |
+          set -euo pipefail
+          echo "Results $RESULTS / SHA256SUMS.txt digest $MANIFEST" >> "$GITHUB_STEP_SUMMARY"
+          test "$RESULTS" = success,success,success,success,success,success
+          [[ "$MANIFEST" =~ ^[0-9a-f]{64}$ ]]
