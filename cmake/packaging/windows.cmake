@@ -1,5 +1,14 @@
 # windows specific packaging
+if(SUNSHINE_PUBLISHER_NAME STREQUAL "kirito12136")
+    set(CPACK_PACKAGE_VENDOR "${SUNSHINE_PUBLISHER_NAME}")
+    set(CPACK_PACKAGE_CONTACT "${SUNSHINE_PUBLISHER_ISSUE_URL}")
+endif()
 install(TARGETS sunshine RUNTIME DESTINATION "." COMPONENT application)
+
+if(SUNSHINE_OPEN_VHF_SDK)
+    install(FILES "${SUNSHINE_OPEN_VHF_SDK}/LICENSE"
+            DESTINATION "licenses/libvirtualgamepad" COMPONENT application)
+endif()
 
 # Hardening: include zlib1.dll (loaded via LoadLibrary() in openssl's libcrypto.a)
 install(FILES "${ZLIB}" DESTINATION "." COMPONENT application)

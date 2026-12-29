@@ -1330,6 +1330,12 @@ namespace platf {
     ds4_update_ts_and_send(vigem, battery.id.globalIndex);
   }
 
+#ifdef SUNSHINE_OPEN_VHF
+  bool open_vhf_available(const input_t &input) {
+    return input->open_vhf.available(config::input.gamepad);
+  }
+#endif
+
   void freeInput(input_raw_t *input) {
     std::default_delete<input_raw_t> {}(input);
   }

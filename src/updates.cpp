@@ -103,7 +103,7 @@ namespace updates {
     void run_command(const std::string &command, const std::string &tag) {
       auto env = platf::command_environment();
       env["SUNSHINE_UPDATE_VERSION"] = tag;
-      env["SUNSHINE_UPDATE_URL"] = std::format("https://github.com/SunshineStream/Sunshine/releases/tag/{}", tag);
+      env["SUNSHINE_UPDATE_URL"] = std::format("https://github.com/kirito12136/Sunshine/releases/tag/{}", tag);
       std::error_code ec;
       auto child = platf::run_command(command, {}, env, nullptr, ec, {.redact_command = true});
       if (ec) {
@@ -140,10 +140,10 @@ namespace updates {
     result_t check(std::stop_token stop) {
       const auto preview = config::sunshine.notify_pre_releases;
       const auto &source = config::sunshine.updates.source;
-      const auto stable = fetch("https://api.github.com/repos/SunshineStream/Sunshine/releases/latest");
+      const auto stable = fetch("https://api.github.com/repos/kirito12136/Sunshine/releases/latest");
       std::optional<std::string> releases;
       if (!stable.empty() && preview && !stop.stop_requested()) {
-        releases = fetch("https://api.github.com/repos/SunshineStream/Sunshine/releases?per_page=10");
+        releases = fetch("https://api.github.com/repos/kirito12136/Sunshine/releases?per_page=10");
       }
       std::optional<std::string> package;
       if (source != "github" && !stop.stop_requested()) {

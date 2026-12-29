@@ -64,7 +64,7 @@ download() {
     --connect-timeout 15 --max-time "$timeout" --output "$destination" "$url"
 }
 
-repo=SunshineStream/Sunshine
+repo=kirito12136/Sunshine
 download 30 "$work/release.json" "https://api.github.com/repos/$repo/releases/tags/$tag"
 digest=$(jq -er --arg tag "$tag" --arg asset "$asset" '
   select(.tag_name == $tag and .draft == false)

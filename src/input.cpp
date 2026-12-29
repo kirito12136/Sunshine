@@ -35,6 +35,9 @@ extern "C" {
 #include "logging.h"
 #include "platform/common.h"
 #include "platform/virtualhid_input.h"
+#ifdef SUNSHINE_OPEN_VHF
+  #include "platform/windows/open_vhf_input.h"
+#endif
 #include "thread_pool.h"
 #include "utility.h"
 
@@ -197,6 +200,14 @@ namespace input {
   static std::array<std::weak_ptr<input_t>, BUTTON_X2 + 1> mouse_press {};
 
   static platf::input_t platf_input;
+#ifdef SUNSHINE_OPEN_VHF
+  static std::mutex input_status_mutex;  ///< Exclude replacement during an authenticated status query.
+
+  bool open_vhf_available() {
+    std::lock_guard lock {input_status_mutex};
+    return platf_input && platf::open_vhf_available(platf_input);
+  }
+#endif
 #ifdef SUNSHINE_TESTS
   /**
    * @brief Recorder that unit tests install in place of the platform keyboard.
@@ -2532,6 +2543,9 @@ namespace input {
         state.inputs.swap(inputs);
       }
       destroy_gamepads(inputs);
+#ifdef SUNSHINE_OPEN_VHF
+      std::lock_guard status_lock {input_status_mutex};
+#endif
       platf_input.reset();
     }
   };
@@ -2540,6 +2554,9 @@ namespace input {
    * @brief Initialize the platform input backend.
    */
   [[nodiscard]] std::unique_ptr<platf::deinit_t> init() {
+#ifdef SUNSHINE_OPEN_VHF
+    std::lock_guard status_lock {input_status_mutex};
+#endif
     platf_input = platf::input();
 
     return std::make_unique<deinit_t>();
@@ -2620,6 +2637,9 @@ namespace input {
   namespace testing {
     void set_platform_input(platf::input_t input) {
       terminate_gamepads();
+  #ifdef SUNSHINE_OPEN_VHF
+      std::lock_guard status_lock {input_status_mutex};
+  #endif
       platf_input = std::move(input);
       gamepadMask.reset();
     }

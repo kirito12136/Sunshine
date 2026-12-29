@@ -18,6 +18,10 @@ async function mountHome(platform, {
   serviceAvailable = true,
   gamepadDriver = 'virtualhid',
   permissions = [],
+  openVhf = false,
+  broker = true,
+  previews = [],
+  offline = false,
 } = {}) {
   vi.stubGlobal('fetch', vi.fn(async url => {
     if (url === './api/config') {
@@ -26,7 +30,8 @@ async function mountHome(platform, {
     if (url === './api/virtual-input/status') {
       return {
         json: async () => ({
-          virtualhid: { installed: true, development_version: developmentVersion, version_compatible: true },
+          open_vhf_available: openVhf,
+          virtualhid: { installed: broker, development_version: developmentVersion, version_compatible: true },
           vigembus: { installed: false, version_compatible: false },
         }),
       }
@@ -40,11 +45,12 @@ async function mountHome(platform, {
     if (url === './api/logs') {
       return { text: async () => '' }
     }
-    if (url === 'https://api.github.com/repos/SunshineStream/Sunshine/releases/latest') {
-      return { json: async () => ({ tag_name: 'v2026.927.1200' }) }
+    if (url === 'https://api.github.com/repos/kirito12136/Sunshine/releases/latest') {
+      if (offline) throw new Error('offline')
+      return { json: async () => ({ tag_name: 'v0.0.5' }) }
     }
-    if (url === 'https://api.github.com/repos/SunshineStream/Sunshine/releases') {
-      return { json: async () => [{ tag_name: 'v2026.927.1200', prerelease: true }] }
+    if (url === 'https://api.github.com/repos/kirito12136/Sunshine/releases') {
+      return { json: async () => previews }
     }
     throw new Error(`Unexpected fetch: ${url}`)
   }))
@@ -135,6 +141,21 @@ describe('development broker home notice', () => {
     const wrapper = await mountHome('windows', { controller, licensed: false })
 
     expect(wrapper.get('.alert.my-4').text()).toContain('index.virtualhid_license_invalid_desc')
+    wrapper.unmount()
+  })
+
+  it.each([false, true])('keeps working Open VHF in ALL mode without a broker (offline=%s)', async offline => {
+    const wrapper = await mountHome('windows', { gamepadDriver: 'all', openVhf: true, broker: false, offline, notifyPreReleases: 'enabled' })
+    expect(fetch).toHaveBeenCalledWith('https://api.github.com/repos/kirito12136/Sunshine/releases/latest')
+    expect(fetch).toHaveBeenCalledWith('./api/virtual-input/status')
+    expect(wrapper.vm.preReleaseVersion).toBeNull()
+    expect(wrapper.vm.virtualInputNotice).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('retains a missing driver warning when ALL has no usable backend', async () => {
+    const wrapper = await mountHome('windows', { gamepadDriver: 'all', broker: false })
+    expect(wrapper.text()).toContain('index.virtual_input_unavailable_title')
     wrapper.unmount()
   })
 

@@ -184,6 +184,7 @@
         virtualhid: null,
         virtualhidLicense: null,
         vigembus: null,
+        openVhfAvailable: false,
         permissions: [],
       }
     },
@@ -201,11 +202,19 @@
         } catch (e) {
           console.error('Failed to fetch permission status:', e);
         }
-        console.log("Version: ", this.version.version)
-        this.githubVersion = new SunshineVersion(await fetch("https://api.github.com/repos/SunshineStream/Sunshine/releases/latest").then((r) => r.json()), null);
-        console.log("GitHub Version: ", this.githubVersion.version)
-        this.preReleaseVersion = new SunshineVersion((await fetch("https://api.github.com/repos/SunshineStream/Sunshine/releases").then((r) => r.json())).find(release => release.prerelease), null);
-        console.log("Pre-Release Version: ", this.preReleaseVersion.version)
+        // Release metadata can be unavailable or contain no preview. Always run local diagnostics.
+        try {
+          const releasesUrl = 'https://api.github.com/repos/kirito12136/Sunshine/releases';
+          const stable = await fetch(releasesUrl + '/latest').then(r => r.json());
+          if (stable?.tag_name) this.githubVersion = new SunshineVersion(stable, null);
+          if (this.notifyPreReleases) {
+            const releases = await fetch(releasesUrl).then(r => r.json());
+            const preview = Array.isArray(releases) && releases.find(release => release.prerelease && release.tag_name);
+            if (preview) this.preReleaseVersion = new SunshineVersion(preview, null);
+          }
+        } catch (e) {
+          console.error('Failed to fetch fork releases:', e);
+        }
 
         if (this.gamepadsEnabled && (this.platform === 'windows' || this.platform === 'macos')) {
           try {
@@ -213,6 +222,7 @@
             this.virtualhid = virtualInputStatus.virtualhid;
             if (this.platform === 'windows') {
               this.vigembus = virtualInputStatus.vigembus;
+              this.openVhfAvailable = virtualInputStatus.open_vhf_available === true;
             }
           } catch (e) {
             console.error("Failed to fetch virtual input driver status:", e);
@@ -273,6 +283,10 @@
 
         if (this.gamepadDriver === 'vigembus') {
           return this.buildVigembusNotice(vigembusUsable);
+        }
+
+        if (this.gamepadDriver === 'all' && this.openVhfAvailable) {
+          return null;
         }
 
         if (this.virtualhid.installed) {

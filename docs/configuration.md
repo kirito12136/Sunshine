@@ -610,7 +610,10 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
             HID Broker license on Windows, it automatically sets this option to `all` when it is missing.
             @warning{ViGEmBus has limited gamepad features, supports only Xbox 360 and DualShock 4 emulation, and has
             reached end of life. Selecting `vigembus` also suppresses Virtual HID Broker startup notifications.}
-            @note{`all` and `vigembus` apply only to Windows. On macOS, an unset value uses Virtual HID Broker.}
+            With Open VHF enabled, `all` first tries libvirtualgamepad, then the other available backends.
+            Selecting `open_vhf` requires a separately installed signed driver and a supported profile. It disables fallback.
+            Open VHF supports Xbox One, Xbox Series, DualShock 4, DualSense and Switch Pro.
+            @note{`open_vhf`, `all` and `vigembus` apply only to Windows. On macOS, an unset value uses Virtual HID Broker.}
         </td>
     </tr>
     <tr>

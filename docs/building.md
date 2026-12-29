@@ -243,6 +243,7 @@ dependencies=(
 )
 if [[ "${MSYSTEM}" == "UCRT64" ]]; then
   dependencies+=(
+    "mingw-w64-${TOOLCHAIN}-libatomic"
     "mingw-w64-${TOOLCHAIN}-MinHook"
   )
 fi

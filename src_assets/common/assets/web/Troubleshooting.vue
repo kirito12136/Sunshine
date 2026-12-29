@@ -81,6 +81,9 @@
           <div>
             <h2 id="virtualhid" class="mb-1">{{ $t('troubleshooting.virtual_gamepad') }}</h2>
             <p class="mb-0">{{ $t(virtualInputDescriptionKey) }}</p>
+            <p v-if="platform === 'windows' && ['all', 'open_vhf'].includes(gamepadDriver) && openVhfAvailable !== null" class="mb-0">
+              {{ $t(openVhfAvailable ? 'troubleshooting.open_vhf_ready' : 'troubleshooting.open_vhf_unavailable') }}
+            </p>
             <RouterLink v-if="platform === 'windows' && gamepadDriver === 'vigembus'"
                class="btn btn-primary mt-3"
                to="/config#gamepad_driver">
@@ -627,6 +630,7 @@
             url: 'https://github.com/LizardByte/libvirtualhid/releases/latest',
             error: false,
           },
+          openVhfAvailable: null,
           vigembus: {
             installed: false,
             version: '',
@@ -1092,6 +1096,7 @@
             .then((r) => {
               const virtualhid = r.virtualhid || {};
               const vigembus = r.vigembus || {};
+              this.openVhfAvailable = r.open_vhf_available ?? null;
               this.virtualhid = {
                 installed: virtualhid.installed || false,
                 version: virtualhid.version || '',

@@ -21,7 +21,7 @@ The [`open-vhf` branch](https://github.com/kirito12136/Sunshine/tree/open-vhf) a
 as a Windows virtual gamepad backend for Sunshine. It can be used without a Virtual HID Broker license
 once a compatible Windows Open VHF driver is installed.
 
-[Download the fork for Windows x64](https://github.com/kirito12136/Sunshine/releases/latest) ·
+[Download fork releases](https://github.com/kirito12136/Sunshine/releases/latest) ·
 [Compare with upstream `master`](https://github.com/SunshineStream/Sunshine/compare/master...kirito12136:open-vhf)
 
 ### What changed
@@ -50,8 +50,17 @@ once a compatible Windows Open VHF driver is installed.
    as the **Gamepad Backend**. Select **All Available Drivers** if you want to keep the other backends
    available as fallbacks.
 
-The fork's published packages cover Windows x64. For Linux, macOS, and other platforms, see the
-[upstream Sunshine releases](https://github.com/SunshineStream/Sunshine/releases/latest).
+Release v0.0.5 includes Windows x64 and ARM64, macOS Apple Silicon and Intel, Linux and FreeBSD.
+Only Windows uses Open VHF. Check the release asset list and SHA256SUMS.txt for your platform.
+The publisher of these fork packages is kirito12136. Checksums do not prove publisher identity.
+Windows packages may lack Authenticode signatures. The macOS apps are ad hoc signed without Apple notarization.
+Use a separately trusted, signed driver matching the host architecture and protocol 2 (vendored SDK v0.1.0-beta.10).
+Keep Windows signature enforcement enabled. The driver project's unsigned developer archives require downstream signing.
+
+The GitHub update checker follows kirito12136/Sunshine. Install fork upgrades manually if a signed
+installer or the required Apple team signature is unavailable. Check custom commands and external feeds separately.
+Recovery preserves the latest buttons, axes, active touch positions and battery. Motion resumes from fresh samples.
+Player LEDs and independent left/right adaptive trigger enable flags are not mapped.
 
 <div align="center">
   <!-- Keep whitespace outside the badge links to avoid an underlined gap. -->

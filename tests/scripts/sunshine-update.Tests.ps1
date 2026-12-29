@@ -36,10 +36,10 @@ Describe 'Windows release updater' {
     It 'downloads only the selected bundle and waits for setup without restarting' {
         & $script:updater -Tag $tag
         Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
-            $Uri -eq "https://api.github.com/repos/SunshineStream/Sunshine/releases/tags/$tag"
+            $Uri -eq "https://api.github.com/repos/kirito12136/Sunshine/releases/tags/$tag"
         }
         Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter {
-            $Uri -eq "https://github.com/SunshineStream/Sunshine/releases/download/$tag/$name"
+            $Uri -eq "https://github.com/kirito12136/Sunshine/releases/download/$tag/$name"
         }
         Should -Invoke Get-AuthenticodeSignature -Times 1 -Exactly -ParameterFilter {
             $LiteralPath -eq $state.path

@@ -18,6 +18,10 @@
 #include "thread_safe.h"
 
 namespace input {
+#ifdef SUNSHINE_OPEN_VHF
+  /** @brief Probe the configured profile on the shared Windows input adapter. */
+  bool open_vhf_available();
+#endif
   struct input_t;
 
   /**

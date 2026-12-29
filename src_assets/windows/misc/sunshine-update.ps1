@@ -14,7 +14,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$repo = 'SunshineStream/Sunshine'
+$repo = 'kirito12136/Sunshine'
 $name = 'Sunshine-Windows-installer.exe'
 $release = Invoke-RestMethod -UseBasicParsing -TimeoutSec 30 -Uri "https://api.github.com/repos/$repo/releases/tags/$Tag"
 $asset = @($release.assets | Where-Object { $_.name -ceq $name })

@@ -61,13 +61,13 @@ if [[ $# -gt 0 ]]; then
     local output_arg=$(( $# - 1 ))
     local url=${!#} out=${!output_arg} hash
     case "$url" in
-      https://api.github.com/repos/SunshineStream/Sunshine/releases/tags/v1.2.3)
+      https://api.github.com/repos/kirito12136/Sunshine/releases/tags/v1.2.3)
         hash=$(printf payload | sha256sum)
         [[ "$scenario" != missing ]] || expected=unrelated
         printf '{"tag_name":"v1.2.3","draft":false,"assets":[{"name":"%s","digest":"sha256:%s"}]}' \
           "$expected" "${hash%% *}" > "$out"
         ;;
-      "https://github.com/SunshineStream/Sunshine/releases/download/v1.2.3/$expected")
+      "https://github.com/kirito12136/Sunshine/releases/download/v1.2.3/$expected")
         printf payload > "$out"
         [[ "$scenario" != tampered ]] || echo extra >> "$out"
         [[ "$scenario" != interrupted ]]

@@ -2416,6 +2416,11 @@ namespace confighttp {
     nlohmann::json output_tree;
     output_tree["virtualhid"] = get_virtualhid_driver_status();
     output_tree["vigembus"] = get_vigembus_driver_status();
+#ifdef SUNSHINE_OPEN_VHF
+    if (config::input.controller && (config::input.gamepad_driver == config::GAMEPAD_DRIVER_ALL || config::input.gamepad_driver == config::GAMEPAD_DRIVER_OPEN_VHF)) {
+      output_tree["open_vhf_available"] = input::open_vhf_available();
+    }
+#endif
     send_response(response, output_tree);
   }
 
