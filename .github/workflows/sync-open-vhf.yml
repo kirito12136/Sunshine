@@ -2,7 +2,7 @@ name: Sync Open VHF with upstream
 
 on:
   schedule:
-    - cron: '23 20 * * *' # 04:23 in Hong Kong
+    - cron: '27 20 * * 0,2,4' # Monday, Wednesday, Friday 04:27 Asia/Shanghai
   workflow_dispatch:
 
 permissions:
