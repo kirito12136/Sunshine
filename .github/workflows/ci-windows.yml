@@ -74,6 +74,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           submodules: recursive
+          persist-credentials: false
           ref: ${{ inputs.release_source_ref }}
 
       - name: Setup Dependencies Windows
@@ -119,6 +120,7 @@ jobs:
 
           if [[ "${MATRIX_MSYSTEM}" == "ucrt64" ]]; then
             dependencies+=(
+              "mingw-w64-${TOOLCHAIN}-libatomic"
               "mingw-w64-${TOOLCHAIN}-MinHook"
               "mingw-w64-${TOOLCHAIN}-nsis"
             )
@@ -225,9 +227,9 @@ jobs:
             -DBUILD_WERROR=ON \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DSUNSHINE_ASSETS_DIR=assets \
-            -DSUNSHINE_PUBLISHER_NAME="LizardByte" \
-            -DSUNSHINE_PUBLISHER_WEBSITE="https://app.lizardbyte.dev" \
-            -DSUNSHINE_PUBLISHER_ISSUE_URL="https://app.lizardbyte.dev/support"
+            -DSUNSHINE_PUBLISHER_NAME="${{ inputs.release_source_ref != '' && 'kirito12136' || 'LizardByte' }}" \
+            -DSUNSHINE_PUBLISHER_WEBSITE="${{ inputs.release_source_ref != '' && 'https://github.com/kirito12136/Sunshine' || 'https://app.lizardbyte.dev' }}" \
+            -DSUNSHINE_PUBLISHER_ISSUE_URL="${{ inputs.release_source_ref != '' && 'https://github.com/kirito12136/Sunshine/issues' || 'https://app.lizardbyte.dev/support' }}"
           echo "::add-matcher::.github/matchers/gcc.json"
           ninja -C build
           echo "::remove-matcher owner=gcc::"
@@ -373,13 +375,24 @@ jobs:
           --gtest_filter=SystemTrayTest.InitializesTrayForWorkflowConfiguration
 
       - name: Configure Windows tray screenshots
-        uses: LizardByte/tray/.github/actions/configure-windows-tray-screenshots@master
+        uses: LizardByte/tray/.github/actions/configure-windows-tray-screenshots@07fb9b409c04366de7a8f9454b25380dbc933a00
 
       - name: Run tests
         id: test
         shell: msys2 {0}
         working-directory: build/tests
         run: ./test_sunshine.exe --gtest_color=yes --gtest_output=xml:test_results.xml
+
+      - name: Verify Open VHF tests and ARM64 packages
+        if: inputs.release_source_ref != '' && matrix.arch == 'aarch64'
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.release_version }}
+          SOURCE_SHA: ${{ inputs.release_commit }}
+        run: |
+          python scripts/verify_open_vhf_tests.py build/tests/test_results.xml
+          if ($LASTEXITCODE -ne 0) { throw 'Missing or failed adapter tests' }
+          ./scripts/verify-open-vhf-windows.ps1 -Directory artifacts -Architecture Arm64 -Version $env:VERSION -Commit $env:SOURCE_SHA
 
       - name: Upload system tray screenshots
         if: >-

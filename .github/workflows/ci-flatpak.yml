@@ -180,9 +180,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ./build/.flatpak-builder
-          key: flatpak-${{ matrix.arch }}-${{ github.sha }}
-          restore-keys: |
-            flatpak-${{ matrix.arch }}-
+          key: flatpak-${{ matrix.arch }}-${{ inputs.release_source_ref || github.sha }}-${{ hashFiles('package-lock.json', 'packaging/linux/flatpak/**') }}
 
       - name: Configure Flatpak Manifest
         env:

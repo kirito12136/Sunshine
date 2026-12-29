@@ -97,6 +97,7 @@ jobs:
             mingw-w64-ucrt-x86_64-cppwinrt
             mingw-w64-ucrt-x86_64-curl-winssl
             mingw-w64-ucrt-x86_64-harfbuzz
+            mingw-w64-ucrt-x86_64-libatomic
             mingw-w64-ucrt-x86_64-libtiff
             mingw-w64-ucrt-x86_64-MinHook
             mingw-w64-ucrt-x86_64-miniupnpc
@@ -125,12 +126,10 @@ jobs:
           )
           cmake-build-open-vhf/tests/test_sunshine.exe \
             --gtest_filter='*GamepadRuntime*:*VigembusFallback*:*OpenVhf*' \
-            --gtest_color=no --gtest_brief=0 2>&1 | tee open-vhf-tests.log
-
-          if ! grep -Eq '^\[  PASSED  \] [1-9][0-9]* tests?\.' open-vhf-tests.log; then
-            echo '::error::No selected Open VHF tests passed.'
-            exit 1
-          fi
+            --gtest_output=xml:open-vhf-tests.xml --gtest_color=no --gtest_brief=0 2>&1 | tee open-vhf-tests.log
+      - name: Require every production adapter case
+        shell: pwsh
+        run: python scripts/verify_open_vhf_tests.py open-vhf-tests.xml
 
   publish:
     needs: [plan, build]

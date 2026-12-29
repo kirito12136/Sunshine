@@ -1,4 +1,5 @@
-name: Release Open VHF for Windows
+name: Release Open VHF
+run-name: ${{ inputs.verify_only && 'Verify Open VHF' || 'Publish Open VHF' }}
 
 on:
   schedule:
@@ -8,7 +9,7 @@ on:
       verify_only:
         description: Compile and validate packages without publishing a release
         required: false
-        default: false
+        default: true
         type: boolean
       version:
         description: Release version (major.minor.patch)
@@ -38,12 +39,21 @@ jobs:
       actions: read
       contents: read
     outputs:
+      state: ${{ steps.select.outputs.state }}
+      previous_id: ${{ steps.select.outputs.previous_id }}
       version: ${{ steps.select.outputs.version }}
       source_sha: ${{ steps.select.outputs.source_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts
+          path: policy
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
           ref: open-vhf
+          path: candidate
           fetch-depth: 0
           persist-credentials: false
       - name: Select the release version and commit
@@ -53,59 +63,43 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MANUAL_VERSION: ${{ inputs.version }}
           MANUAL_SHA: ${{ inputs.source_sha }}
-        run: |
-          set -euo pipefail
-          semver='(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
+          VERIFY_ONLY: ${{ inputs.verify_only && 'true' || 'false' }}
+        working-directory: candidate
+        run: python3 ../policy/scripts/open_vhf_release.py plan
 
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            version="$MANUAL_VERSION"
-            source_sha="$MANUAL_SHA"
-          else
-            latest_release=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" \
-              --jq '[.tag_name, .published_at] | @tsv')
-            IFS=$'\t' read -r latest_tag published_at <<< "$latest_release"
-            if [[ ! "$latest_tag" =~ ^v$semver$ || -z "$published_at" ]]; then
-              echo '::error::The latest release must have a vMAJOR.MINOR.PATCH tag and a publication time.'
-              exit 1
-            fi
-            version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))"
-            source_sha=$(git rev-parse HEAD)
-            previous_sha=$(git rev-parse --verify "refs/tags/$latest_tag^{commit}")
+  homebrew:
+    needs: plan
+    if: needs.plan.outputs.state == 'selected' && inputs.verify_only
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci-homebrew.yml
+    with:
+      ubuntu_only: true
+      git_username: 'github-actions[bot]'
+      publish_release: ${{ 'false' }}
+      release_commit: ${{ needs.plan.outputs.source_sha }}
+      release_tag: open-vhf
+      release_version: ${{ needs.plan.outputs.version }}
+    secrets:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GIT_EMAIL: '41898282+github-actions[bot]@users.noreply.github.com'
 
-            if ! git merge-base --is-ancestor "$previous_sha" "$source_sha"; then
-              echo '::error::The latest release tag is outside the open-vhf branch history.'
-              exit 1
-            fi
-            if git diff --quiet "$previous_sha" "$source_sha" --; then
-              echo "No changes since $latest_tag." >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-
-            blocked_runs=$(gh api --paginate --method GET \
-              "repos/$GITHUB_REPOSITORY/actions/workflows/release-open-vhf.yml/runs" \
-              -f branch=master -f status=completed -f "created=>=$published_at" \
-              --jq '.workflow_runs[] | select(.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral") | .html_url')
-            if [[ -n "$blocked_runs" ]]; then
-              printf 'Automatic publishing is on hold after a failed release run. Review %s before publishing again.\n' \
-                "${blocked_runs%%$'\n'*}" >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-            if git show-ref --verify --quiet "refs/tags/v$version"; then
-              echo "::error::Tag v$version already exists. Review it before publishing again."
-              exit 1
-            fi
-          fi
-
-          if [[ ! "$version" =~ ^$semver$ || ! "$source_sha" =~ ^[0-9a-f]{40}$ ]]; then
-            echo '::error::Use a MAJOR.MINOR.PATCH version and a full 40-character commit SHA.'
-            exit 1
-          fi
-          if ! git merge-base --is-ancestor "$source_sha" HEAD; then
-            echo '::error::The release commit must be part of open-vhf.'
-            exit 1
-          fi
-          printf 'version=%s\nsource_sha=%s\n' "$version" "$source_sha" >> "$GITHUB_OUTPUT"
-          printf 'Selected v%s from open-vhf commit %s.\n' "$version" "$source_sha" >> "$GITHUB_STEP_SUMMARY"
+  web:
+    needs: plan
+    if: needs.plan.outputs.state == 'selected'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.source_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test -- --maxWorkers=2
 
   build:
     needs: plan
@@ -148,6 +142,7 @@ jobs:
             mingw-w64-ucrt-x86_64-cppwinrt
             mingw-w64-ucrt-x86_64-curl-winssl
             mingw-w64-ucrt-x86_64-harfbuzz
+            mingw-w64-ucrt-x86_64-libatomic
             mingw-w64-ucrt-x86_64-libtiff
             mingw-w64-ucrt-x86_64-MinHook
             mingw-w64-ucrt-x86_64-miniupnpc
@@ -174,17 +169,24 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release -DBUILD_DOCS=OFF -DBUILD_TESTS=ON \
             -DCUDA_FAIL_ON_MISSING=OFF -DSUNSHINE_ENABLE_WIX=ON \
             -DSUNSHINE_PUBLISHER_NAME=kirito12136 \
+            -DSUNSHINE_PUBLISHER_WEBSITE=https://github.com/kirito12136/Sunshine \
+            -DSUNSHINE_PUBLISHER_ISSUE_URL=https://github.com/kirito12136/Sunshine/issues \
             -DSUNSHINE_OPEN_VHF_SDK="$(cygpath -m "$PWD/third-party/libvirtualgamepad")"
           cmake --build cmake-build-open-vhf --parallel 4
 
           cmake-build-open-vhf/tests/test_sunshine.exe \
             --gtest_filter='*GamepadRuntime*:*VigembusFallback*:*OpenVhf*' \
-            --gtest_color=no --gtest_brief=0 2>&1 | tee open-vhf-tests.log
-          if ! grep -Eq '^\[  PASSED  \] [1-9][0-9]* tests?\.' open-vhf-tests.log; then
-            echo '::error::No selected Open VHF tests passed.'
-            exit 1
-          fi
+            --gtest_output=xml:open-vhf-tests.xml --gtest_color=no --gtest_brief=0 2>&1 | tee open-vhf-tests.log
+      - name: Require every production adapter case
+        shell: pwsh
+        run: python scripts/verify_open_vhf_tests.py open-vhf-tests.xml
 
+      - name: Package Windows x64
+        shell: msys2 {0}
+        env:
+          DOTNET_ROLL_FORWARD: Major
+        run: |
+          set -euo pipefail
           mkdir -p release-assets
           package_name="Sunshine-Open-VHF-$RELEASE_VERSION-Windows-x64"
           (
@@ -194,27 +196,10 @@ jobs:
             mv cpack_artifacts/Sunshine.msi "../release-assets/$package_name.msi"
             mv cpack_artifacts/Sunshine.zip "../release-assets/$package_name.zip"
           )
-      - name: Verify the packaged Windows executable
+      - name: Verify Windows x64 packages
         shell: pwsh
         run: |
-          $package = "release-assets/Sunshine-Open-VHF-$env:RELEASE_VERSION-Windows-x64.zip"
-          Expand-Archive -LiteralPath $package -DestinationPath release-smoke-test
-          $binaries = @(Get-ChildItem -Path release-smoke-test -Filter sunshine.exe -File -Recurse)
-          if ($binaries.Count -ne 1) {
-            throw 'The portable package must contain one sunshine.exe.'
-          }
-          Push-Location $binaries[0].DirectoryName
-          try {
-            $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
-            $output = & $binaries[0].FullName --version 2>&1 | Out-String
-            Write-Output $output
-            $expected = [regex]::Escape($env:RELEASE_VERSION)
-            if ($LASTEXITCODE -ne 0 -or $output -notmatch "Sunshine version: $expected(\s|$)") {
-              throw 'The packaged executable did not report the release version.'
-            }
-          } finally {
-            Pop-Location
-          }
+          ./scripts/verify-open-vhf-windows.ps1 -Directory release-assets -Architecture x64 -Version $env:RELEASE_VERSION -Commit $env:SOURCE_SHA
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-open-vhf-windows-x64
@@ -232,111 +217,101 @@ jobs:
       source_sha: ${{ needs.plan.outputs.source_sha }}
       version: ${{ needs.plan.outputs.version }}
 
-  publish:
-    needs: [plan, build, platforms]
-    env:
-      RELEASE_VERSION: ${{ needs.plan.outputs.version }}
-      SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+  verify:
+    needs: [plan, build, platforms, web]
+    if: needs.plan.outputs.state == 'selected'
     permissions:
-      contents: write
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      manifest: ${{ steps.check.outputs.manifest }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts
+          path: policy
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: build-*
           path: downloaded-packages
-      - name: Verify platform coverage and generate SHA-256 checksums
-        shell: bash
+          digest-mismatch: error
+      - name: Test and validate release policy
+        id: check
+        env:
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+          SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
         run: |
-          set -euo pipefail
-          mkdir release-assets
-          while IFS= read -r -d '' package; do
-            filename="${package##*/}"
-            if [[ ! "$filename" =~ ^[a-zA-Z0-9._+-]+$ || -e "release-assets/$filename" ]]; then
-              echo "::error::Invalid or duplicate release filename: $filename"
-              exit 1
-            fi
-            cp -- "$package" "release-assets/$filename"
-          done < <(find downloaded-packages -type f -print0)
+          python3 -m unittest discover -s policy/scripts -p test_open_vhf_release.py -v
+          python3 policy/scripts/open_vhf_release.py verify
 
-          cd release-assets
-          shopt -s nullglob
-          require_count() {
-            local expected="$1"
-            local description="$2"
-            shift 2
-            if (( $# != expected )); then
-              echo "::error::Expected $expected $description packages, found $#."
-              exit 1
-            fi
-          }
-
-          package_name="Sunshine-Open-VHF-$RELEASE_VERSION-Windows-x64"
-          require_count 1 "Windows x64 MSI" "$package_name".msi*
-          require_count 1 "Windows x64 ZIP" "$package_name".zip*
-          require_count 1 "Windows ARM64 MSI" Sunshine-Windows-ARM64-*.msi
-          require_count 1 "Windows ARM64 ZIP" Sunshine-Windows-ARM64-*.zip
-          require_count 1 "macOS Apple Silicon" Sunshine-macOS-arm64.dmg*
-          require_count 1 "macOS Intel" Sunshine-macOS-x86_64.dmg*
-          require_count 2 "Linux AppImage" *.AppImage
-          require_count 10 "Debian and Ubuntu" *.deb
-          require_count 8 "Fedora" *.fc*.rpm
-          require_count 4 "openSUSE" *.suse.*.rpm
-          require_count 1 "Arch Linux" *.pkg.tar.zst
-          require_count 2 "Alpine" *.apk
-          require_count 4 "Flatpak" *.flatpak
-          require_count 1 "FreeBSD" Sunshine-FreeBSD-*.pkg
-          test -s sunshine.rb
-          test -s flathub.tar.gz
-          test -s sunshine.pkg.tar.gz
-
-          LC_ALL=C sha256sum -- * > ../SHA256SUMS.txt
-          mv ../SHA256SUMS.txt .
-          {
-            echo '### Verified release packages'
-            echo
-            printf -- '- %s\n' *
-          } >> "$GITHUB_STEP_SUMMARY"
-      - name: Publish the GitHub release
-        if: github.ref == 'refs/heads/master' && !inputs.verify_only
-        shell: bash
+  publish:
+    needs: [plan, verify]
+    if: github.ref == 'refs/heads/master' && !inputs.verify_only && needs.verify.outputs.manifest != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts
+          path: policy
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: build-*
+          path: downloaded-packages
+          digest-mismatch: error
+      - name: Compare hashes, validate draft, publish and check Latest
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+          SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
+          PREVIOUS_ID: ${{ needs.plan.outputs.previous_id }}
+          EXPECTED_SUMS: ${{ needs.verify.outputs.manifest }}
+          VERIFY_ONLY: ${{ inputs.verify_only && 'true' || 'false' }}
+        run: python3 policy/scripts/open_vhf_release.py publish
+
+  result:
+    if: always()
+    needs: [plan, build, platforms, web, verify, publish, homebrew]
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail on missing checks or skipped publication
+        env:
+          STATE: ${{ needs.plan.outputs.state }}
+          PLAN: ${{ needs.plan.result }}
+          BUILD: ${{ needs.build.result }}
+          PLATFORMS: ${{ needs.platforms.result }}
+          WEB: ${{ needs.web.result }}
+          HOMEBREW: ${{ needs.homebrew.result }}
+          SOURCE: ${{ needs.plan.outputs.source_sha }}
+          VERIFY: ${{ needs.verify.result }}
+          MANIFEST: ${{ needs.verify.outputs.manifest }}
+          VERIFY_ONLY: ${{ inputs.verify_only && 'true' || 'false' }}
+          PUBLISH: ${{ needs.publish.result }}
         run: |
           set -euo pipefail
-          cat > release-notes.md <<'NOTES'
-          Builds from the Sunshine Open VHF fork for Windows, macOS, Linux, and FreeBSD.
-
-          - **Windows x64 and ARM64:** MSI installers and portable ZIP archives.
-          - **macOS Apple Silicon and Intel:** DMG disk images with ad hoc signatures, without Apple notarization.
-          - **Linux:** AppImage, Flatpak, Debian/Ubuntu DEB, Fedora/openSUSE RPM, Arch Linux and Alpine packages.
-          - **FreeBSD:** amd64 PKG.
-          - **SHA256SUMS.txt:** SHA-256 checksums for all release downloads.
-
-          Open VHF is a Windows gamepad backend. It requires a compatible, separately installed [libvirtualgamepad VHF driver](https://github.com/Nonary/libvirtualgamepad) for the host architecture. Linux, macOS, and FreeBSD use their platform input backends.
-          NOTES
-          tag="v$RELEASE_VERSION"
-          tag_ref="refs/tags/$tag"
-          if tag_refs=$(git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" "$tag_ref" "$tag_ref^{}"); then
-            tag_sha=$(awk -v ref="$tag_ref" '
-              $2 == ref { tag = $1 }
-              $2 == ref "^{}" { commit = $1 }
-              END { print (commit == "" ? tag : commit) }
-            ' <<< "$tag_refs")
-            if [[ "$tag_sha" != "$SOURCE_SHA" ]]; then
-              echo "::error::Tag $tag already points to another commit."
-              exit 1
-            fi
-          else
-            status=$?
-            if [[ "$status" != 2 ]]; then
-              exit "$status"
-            fi
-            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
-              -f ref="$tag_ref" -f sha="$SOURCE_SHA" >/dev/null
+          echo "Workflow $GITHUB_SHA / source $SOURCE / Ubuntu 24.04 Homebrew $HOMEBREW" >> "$GITHUB_STEP_SUMMARY"
+          echo "Selection=$STATE plan=$PLAN build=$BUILD platforms=$PLATFORMS web=$WEB verify=$VERIFY publish=$PUBLISH" >> "$GITHUB_STEP_SUMMARY"
+          test "$PLAN" = success
+          if [[ "$STATE" == no_changes && "$GITHUB_EVENT_NAME" == schedule ]]; then
+            test "$BUILD:$PLATFORMS:$WEB:$VERIFY:$PUBLISH" = skipped:skipped:skipped:skipped:skipped
+            exit 0
           fi
-          gh release create "$tag" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --title "$RELEASE_VERSION" \
-            --notes-file release-notes.md --latest \
-            release-assets/*
+          test "$STATE" = selected
+          test "$BUILD:$PLATFORMS:$WEB:$VERIFY" = success:success:success:success
+          [[ "$MANIFEST" =~ ^[0-9a-f]{64}$ ]]
+          if [[ "$VERIFY_ONLY" == true ]]; then
+            test "$HOMEBREW:$PUBLISH" = success:skipped
+          else
+            test "$PUBLISH" = success
+          fi

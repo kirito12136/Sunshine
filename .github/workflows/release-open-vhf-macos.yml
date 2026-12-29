@@ -130,7 +130,7 @@ jobs:
           echo "QT_PREFIX=$prefix" >> "$GITHUB_ENV"
 
       - name: Configure macOS screen recording
-        uses: LizardByte/tray/.github/actions/configure-macos-screen-recording@master
+        uses: LizardByte/tray/.github/actions/configure-macos-screen-recording@07fb9b409c04366de7a8f9454b25380dbc933a00
 
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
@@ -173,9 +173,9 @@ jobs:
             -DOpus_ROOT_DIR="$(brew --prefix opus 2>/dev/null)" \
             -DQt6_DIR="$(brew --prefix qtbase 2>/dev/null)/lib/cmake/Qt6" \
             -DQt6Svg_DIR="$(brew --prefix qtsvg 2>/dev/null)/lib/cmake/Qt6Svg" \
-            -DSUNSHINE_PUBLISHER_NAME="LizardByte" \
-            -DSUNSHINE_PUBLISHER_WEBSITE="https://app.lizardbyte.dev" \
-            -DSUNSHINE_PUBLISHER_ISSUE_URL="https://app.lizardbyte.dev/support" \
+            -DSUNSHINE_PUBLISHER_NAME="${{ inputs.release_source_ref != '' && 'kirito12136' || 'LizardByte' }}" \
+            -DSUNSHINE_PUBLISHER_WEBSITE="${{ inputs.release_source_ref != '' && 'https://github.com/kirito12136/Sunshine' || 'https://app.lizardbyte.dev' }}" \
+            -DSUNSHINE_PUBLISHER_ISSUE_URL="${{ inputs.release_source_ref != '' && 'https://github.com/kirito12136/Sunshine/issues' || 'https://app.lizardbyte.dev/support' }}" \
             -DAPPLE_CODESIGN_IDENTITY=""
 
       - name: Configure with pinned Qt and project-locked Boost
@@ -347,4 +347,3 @@ jobs:
           name: ${{ steps.artifact_prefix.outputs.prefix }}-${{ matrix.name }}
           path: artifacts/
           if-no-files-found: error
-

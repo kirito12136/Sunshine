@@ -83,9 +83,9 @@ jobs:
           chmod +x ./scripts/linux_build.sh
           echo "::add-matcher::.github/matchers/gcc.json"
           ./scripts/linux_build.sh \
-            --publisher-name="LizardByte" \
-            --publisher-website="https://app.lizardbyte.dev" \
-            --publisher-issue-url="https://app.lizardbyte.dev/support" \
+            --publisher-name="${{ inputs.release_source_ref != '' && 'kirito12136' || 'LizardByte' }}" \
+            --publisher-website="${{ inputs.release_source_ref != '' && 'https://github.com/kirito12136/Sunshine' || 'https://app.lizardbyte.dev' }}" \
+            --publisher-issue-url="${{ inputs.release_source_ref != '' && 'https://github.com/kirito12136/Sunshine/issues' || 'https://app.lizardbyte.dev/support' }}" \
             --skip-cleanup \
             --skip-package \
             --ubuntu-test-repo ${{ matrix.EXTRA_ARGS }}
@@ -112,15 +112,28 @@ jobs:
           ICON_FILE="${ICON_FILE:-sunshine.png}"
           LINUXDEPLOY_GH="https://github.com/linuxdeploy/linuxdeploy"
 
+          # Both continuous assets are mutable. Review new hashes before refreshing the pair.
+          case "$M_ARCH" in
+            x86_64)
+              deploy_sha=36afdc02a991409fc418c110ecc23b1d0e89b792b437551d64a165c585efb0a1
+              qt_sha=cfc1055b2b9dbc08412b579f20990b7b41a17b61beaa5847dc9477c96c9e9617 ;;
+            aarch64)
+              deploy_sha=25703f02796c400e02126d3caa844048f6bc9701e38a723e3f2644346ecec287
+              qt_sha=d5b5a9020065cefda8c7af7c9500f686b23640eac50c88201a81752c6ee2e49c ;;
+            *) exit 1 ;;
+          esac
+
           # AppImage
           # https://docs.appimage.org/packaging-guide/index.html
           url="${LINUXDEPLOY_GH}/releases/download/continuous/linuxdeploy-${M_ARCH}.AppImage"
           wget --max-redirect=1 -q "$url"  # NOSONAR(githubactions:S6506): GitHub release needs one redirect.
+          echo "$deploy_sha  linuxdeploy-${M_ARCH}.AppImage" | sha256sum -c -
           chmod +x "linuxdeploy-${M_ARCH}.AppImage"
 
           # https://github.com/linuxdeploy/linuxdeploy-plugin-qt
           url="${LINUXDEPLOY_GH}-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-${M_ARCH}.AppImage"
           wget --max-redirect=1 -q "$url"  # NOSONAR(githubactions:S6506): GitHub release needs one redirect.
+          echo "$qt_sha  linuxdeploy-plugin-qt-${M_ARCH}.AppImage" | sha256sum -c -
           chmod +x "linuxdeploy-plugin-qt-${M_ARCH}.AppImage"
           export QMAKE=/usr/lib/qt6/bin/qmake
           export EXTRA_QT_MODULES="svg;"
@@ -150,6 +163,16 @@ jobs:
           # permissions
           chmod +x "../artifacts/Sunshine_${VERSION}_${M_ARCH}.AppImage"
 
+      - name: Verify packaged AppImage version and source
+        if: inputs.release_source_ref != ''
+        env:
+          SOURCE_SHA: ${{ inputs.release_commit }}
+        run: |
+          set -euo pipefail
+          image="./artifacts/Sunshine_${VERSION}_${M_ARCH}.AppImage"
+          output=$(APPIMAGE_EXTRACT_AND_RUN=1 timeout 90 "$image" --version 2>&1)
+          grep -F "Sunshine version: $VERSION commit: $SOURCE_SHA" <<< "$output"
+
       - name: Delete CUDA
         # free up space on the runner
         run: |
@@ -168,7 +191,7 @@ jobs:
           # https://github.com/TheAssassin/appimagelint/pull/50 and
           # https://github.com/TheAssassin/appimagelint/pull/51
           APPIMAGELINT_REPOSITORY="git+https://github.com/ReenigneArcher/appimagelint.git"
-          APPIMAGELINT_REF="lizardbyte"
+          APPIMAGELINT_REF="31cebff712c4269f745cb1482f10bfcacd4bb147"
           python -m pip install -e "${APPIMAGELINT_REPOSITORY}@${APPIMAGELINT_REF}#egg=appimagelint"
           appimagelint --help
 

@@ -32,7 +32,7 @@ jobs:
       release_commit: ${{ inputs.source_sha }}
       release_source_ref: ${{ inputs.source_sha }}
       release_version: ${{ inputs.version }}
-      publish_release: 'false'
+      publish_release: ${{ 'false' }}
 
   windows:
     name: Windows ARM64
@@ -43,7 +43,7 @@ jobs:
       release_commit: ${{ inputs.source_sha }}
       release_source_ref: ${{ inputs.source_sha }}
       release_version: ${{ inputs.version }}
-      publish_release: 'false'
+      publish_release: ${{ 'false' }}
       arm64_only: true
 
   freebsd:
@@ -125,7 +125,37 @@ jobs:
           SOURCE_SHA: ${{ inputs.source_sha }}
         run: |
           set -euo pipefail
-          docker buildx bake "$TARGET" \
+          extra=()
+          if [[ "$TARGET" == ubuntu-26-04 && "$EXPECTED_ARCH" == amd64 ]]; then
+            cp docker/debian.dockerfile docker/verify-ubuntu-ci.dockerfile
+            cat >> docker/verify-ubuntu-ci.dockerfile <<'DOCKER'
+          FROM sunshine-build AS ubuntu-validation
+          RUN <<'VERIFY'
+          #!/bin/bash
+          set -euo pipefail
+          cd /build/sunshine/build/tests
+          test -s test_results.xml
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          root = ET.parse("test_results.xml").getroot()
+          cases = [c for c in root.iter("testcase") if c.get("classname") == "X11GrabTest" and c.get("name") == "DisplaySucceedsForFirstMonitor"]
+          if len(cases) != 1: raise SystemExit("Expected exactly one X11 test")
+          c = cases[0]
+          if c.get("status") != "run" or c.get("result") != "completed" or any(c.find(e) is not None for e in ("skipped", "failure", "error")): raise SystemExit("X11 test did not pass")
+          print("X11 CTest XML: actual pass; full-suite tests=", root.get("tests"), "failures=", root.get("failures"), "disabled=", root.get("disabled"), "errors=", root.get("errors"))
+          PY
+          xvfb-run -a ./test_sunshine --gtest_color=no --gtest_filter=X11GrabTest.DisplaySucceedsForFirstMonitor --gtest_repeat=20 | tee /tmp/x11-repeat.log
+          test "$(grep -c '\[       OK \] X11GrabTest.DisplaySucceedsForFirstMonitor' /tmp/x11-repeat.log)" -eq 20
+          mkdir -p /verification
+          cp test_results.xml /verification/
+          cp /tmp/x11-repeat.log /verification/
+          VERIFY
+          FROM sunshine AS ubuntu-verification-result
+          COPY --from=ubuntu-validation /verification/ /artifacts/verification/
+          DOCKER
+            extra+=(--set "$TARGET.dockerfile=docker/verify-ubuntu-ci.dockerfile" --set "$TARGET.target=ubuntu-verification-result")
+          fi
+          docker buildx bake "$TARGET" "${extra[@]}" \
             --set "$TARGET.platform=$PLATFORM" \
             --set "$TARGET.args.BRANCH=open-vhf" \
             --set "$TARGET.args.BUILD_VERSION=$RELEASE_VERSION" \
@@ -133,6 +163,10 @@ jobs:
             --set "$TARGET.output=type=local,dest=./deb-out"
 
           shopt -s nullglob
+          if (( ${#extra[@]} )); then
+            test -s deb-out/artifacts/verification/test_results.xml
+            test -s deb-out/artifacts/verification/x11-repeat.log
+          fi
           packages=(deb-out/artifacts/*.deb)
           if (( ${#packages[@]} != 1 )); then
             echo "::error::Expected one DEB for $TARGET ($EXPECTED_ARCH)."
@@ -146,6 +180,12 @@ jobs:
           esac
           mkdir -p artifacts
           cp "$package" artifacts/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.target == 'ubuntu-26-04' && matrix.arch == 'amd64'
+        with:
+          name: ubuntu-26.04-ctest-x11
+          path: deb-out/artifacts/verification/
+          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-DEB-${{ matrix.target }}-${{ matrix.arch }}
