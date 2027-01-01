@@ -1063,6 +1063,18 @@ namespace platf {
    */
   std::vector<std::string> display_names(mem_type_e hwdevice_type);
 
+#ifdef SUNSHINE_BUILD_DRM
+  /**
+   * @brief Check for KMS capture having no lit display, without opening another capture backend.
+   *
+   * KMS lists only lit displays, so with every screen blanked (power saving) it has none. With another capture
+   * method chosen, or KMS neither chosen nor allowed by the configured capture method, nothing is enumerated.
+   *
+   * @return `true` if KMS is chosen, or may still be chosen, and no display is lit.
+   */
+  bool kms_waiting_for_display();
+#endif
+
   /**
    * @brief Check if GPUs/drivers have changed since the last call to this function.
    * @return `true` if a change has occurred or if it is unknown whether a change occurred.
@@ -1440,6 +1452,15 @@ namespace platf {
    * @return 0 on success.
    */
   int alloc_gamepad(input_t &input, const gamepad_id_t &id, const gamepad_arrival_t &metadata, feedback_queue_t feedback_queue);
+  /**
+   * @brief Check whether a retained device has the profile selected for an arriving controller.
+   * @param input Platform input backend.
+   * @param nr Global controller index.
+   * @param metadata Incoming controller details.
+   * @return True when the existing device can be reused without changing its profile.
+   */
+  bool gamepad_profile_matches(input_t &input, int nr, const gamepad_arrival_t &metadata);
+
   /**
    * @brief Rebind an existing virtual gamepad to a resumed client session.
    *
